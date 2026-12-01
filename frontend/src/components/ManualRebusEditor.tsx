@@ -20,6 +20,8 @@ interface SlotState {
   kode_hex: string;
   kata: string;
   coret: string;
+  ganti: string;
+  gaya_balon: "coret" | "posisi" | "ganti";
   teks: string;
 }
 
@@ -42,13 +44,20 @@ export function ManualRebusEditor({
         kode_hex: r.kode_hex || "",
         kata: r.kata || "",
         coret: r.coret || "",
+        ganti: r.ganti || "",
+        gaya_balon:
+          r.ganti || r.gaya_balon === "ganti"
+            ? "ganti"
+            : r.gaya_balon === "posisi"
+              ? "posisi"
+              : "coret",
         teks: r.teks || "",
       }));
     }
     return [
-      { tipe: "ikon", ikon_id: null, kode_hex: "", kata: "", coret: "", teks: "" },
-      { tipe: "ikon", ikon_id: null, kode_hex: "", kata: "", coret: "", teks: "" },
-      { tipe: "huruf", ikon_id: null, kode_hex: "", kata: "", coret: "", teks: "" },
+      { tipe: "ikon", ikon_id: null, kode_hex: "", kata: "", coret: "", ganti: "", gaya_balon: "coret", teks: "" },
+      { tipe: "ikon", ikon_id: null, kode_hex: "", kata: "", coret: "", ganti: "", gaya_balon: "coret", teks: "" },
+      { tipe: "huruf", ikon_id: null, kode_hex: "", kata: "", coret: "", ganti: "", gaya_balon: "coret", teks: "" },
     ];
   });
   const [searchTerms, setSearchTerms] = useState<string[]>(() =>
@@ -89,7 +98,7 @@ export function ManualRebusEditor({
     if (slots.length >= 4) return;
     setSlots((prev) => [
       ...prev,
-      { tipe: "huruf", ikon_id: null, kode_hex: "", kata: "", coret: "", teks: "" },
+      { tipe: "huruf", ikon_id: null, kode_hex: "", kata: "", coret: "", ganti: "", gaya_balon: "coret", teks: "" },
     ]);
     setSearchTerms((prev) => [...prev, ""]);
   }
@@ -105,6 +114,7 @@ export function ManualRebusEditor({
       tipe: slot.tipe,
       kata: slot.kata,
       coret: slot.coret || null,
+      ganti: slot.ganti || null,
       teks: slot.teks,
     })
   );
@@ -153,17 +163,33 @@ export function ManualRebusEditor({
           setLocalError(`Coretan pada sel ke-${i + 1} maksimal 3 huruf.`);
           return;
         }
+        const ganti = slot.ganti.trim().toUpperCase().replace(/[^A-Z]/g, "");
+        if (ganti && ganti.length > 3) {
+          setLocalError(`Huruf pengganti pada sel ke-${i + 1} maksimal 3 huruf.`);
+          return;
+        }
         payload.push({
           tipe: "ikon",
           kode_hex,
           kata,
           coret: coret || null,
+          ...(ganti
+            ? { ganti, gaya_balon: "ganti" }
+            : coret && slot.gaya_balon === "posisi"
+              ? { gaya_balon: "posisi" }
+              : {}),
           ikon_id: icon?.id ?? slot.ikon_id,
         });
       }
     }
 
-    await onSave(payload, autoBuildTexts);
+    try {
+      await onSave(payload, autoBuildTexts);
+    } catch (err) {
+      setLocalError(
+        err instanceof Error ? err.message : "Gagal menyimpan susunan rebus."
+      );
+    }
   }
 
   return (
@@ -309,33 +335,103 @@ export function ManualRebusEditor({
                     <option value="">
                       -- Pilih ikon ({filteredIcons.length}) --
                     </option>
-                    {filteredIcons.slice(0, 60).map((ic) => (
-                      <option key={ic.id} value={ic.id}>
-                        {(ic.kata_utama || ic.nama_id).toUpperCase()} ({ic.kode_hex})
-                        {ic.ambigu ? " [AMBIGU - khusus Sulit]" : ""}
-                      </option>
-                    ))}
+                    {[...filteredIcons]
+                      .sort((a, b) => {
+                        const aAi =
+                          a.kode_hex.startsWith("ai_") ||
+                          (a.tag || []).includes("kartun_ai")
+                            ? 0
+                            : 1;
+                        const bAi =
+                          b.kode_hex.startsWith("ai_") ||
+                          (b.tag || []).includes("kartun_ai")
+                            ? 0
+                            : 1;
+                        if (aAi !== bAi) return aAi - bAi;
+                        return a.id - b.id;
+                      })
+                      .map((ic) => {
+                        const isAi =
+                          ic.kode_hex.startsWith("ai_") ||
+                          (ic.tag || []).includes("kartun_ai");
+                        return (
+                          <option key={ic.id} value={ic.id}>
+                            {(ic.kata_utama || ic.nama_id).toUpperCase()} ({ic.kode_hex})
+                            {isAi ? " [KARTUN AI]" : ""}
+                            {ic.ambigu ? " [AMBIGU - khusus Sulit]" : ""}
+                          </option>
+                        );
+                      })}
                   </select>
 
-                  <div>
-                    <label
-                      htmlFor={`cell-coret-${idx}`}
-                      className="block text-xs font-medium text-slate-700 mb-1"
-                    >
-                      Balon Coretan (opsional, 1–3 huruf yang dibuang)
-                    </label>
-                    <input
-                      id={`cell-coret-${idx}`}
-                      type="text"
-                      maxLength={3}
-                      value={slot.coret}
-                      onChange={(e) =>
-                        updateSlot(idx, { coret: e.target.value.toUpperCase() })
-                      }
-                      placeholder="Kosongkan jika polos, misal: ING"
-                      className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs uppercase font-semibold"
-                    />
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label
+                        htmlFor={`cell-coret-${idx}`}
+                        className="block text-xs font-medium text-slate-700 mb-1"
+                      >
+                        Huruf Dicoret (1–3)
+                      </label>
+                      <input
+                        id={`cell-coret-${idx}`}
+                        type="text"
+                        maxLength={3}
+                        value={slot.coret}
+                        onChange={(e) =>
+                          updateSlot(idx, { coret: e.target.value.toUpperCase() })
+                        }
+                        placeholder="Kosongkan jika polos (mis. B / KU)"
+                        className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs uppercase font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor={`cell-ganti-${idx}`}
+                        className="block text-xs font-medium text-slate-700 mb-1"
+                      >
+                        Ganti Jadi (opsional)
+                      </label>
+                      <input
+                        id={`cell-ganti-${idx}`}
+                        type="text"
+                        maxLength={3}
+                        value={slot.ganti}
+                        onChange={(e) => {
+                          const val = e.target.value.toUpperCase();
+                          updateSlot(idx, {
+                            ganti: val,
+                            gaya_balon: val.trim() ? "ganti" : slot.gaya_balon,
+                          });
+                        }}
+                        placeholder="Misal: H (❌B=H)"
+                        className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs uppercase font-semibold"
+                      />
+                    </div>
                   </div>
+                  {slot.coret && !slot.ganti && (
+                    <div>
+                      <label
+                        htmlFor={`cell-balon-${idx}`}
+                        className="block text-xs font-medium text-slate-700 mb-1"
+                      >
+                        Gaya Balon Coretan
+                      </label>
+                      <select
+                        id={`cell-balon-${idx}`}
+                        value={slot.gaya_balon}
+                        onChange={(e) =>
+                          updateSlot(idx, {
+                            gaya_balon:
+                              e.target.value === "posisi" ? "posisi" : "coret",
+                          })
+                        }
+                        className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-xs"
+                      >
+                        <option value="posisi">Pola posisi garis bawah (_ _ ❌)</option>
+                        <option value="coret">Coretan diagonal biasa</option>
+                      </select>
+                    </div>
+                  )}
                 </div>
               )}
 

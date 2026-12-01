@@ -133,15 +133,26 @@ def update_draft(draft_id: int):
                     if coret_raw is not None and str(coret_raw).strip()
                     else None
                 )
-                normalized_rebus.append(
-                    {
-                        "tipe": "ikon",
-                        "kode_hex": kode_hex,
-                        "kata": kata,
-                        "coret": coret,
-                        "ikon_id": ikon_id,
-                    }
+                ganti_raw = item.get("ganti")
+                ganti = (
+                    normalize_for_comparison(str(ganti_raw))
+                    if ganti_raw is not None and str(ganti_raw).strip()
+                    else None
                 )
+                gaya_balon = str(item.get("gaya_balon") or "").strip().lower() or None
+                cell_payload = {
+                    "tipe": "ikon",
+                    "kode_hex": kode_hex,
+                    "kata": kata,
+                    "coret": coret,
+                    "ikon_id": ikon_id,
+                }
+                if ganti:
+                    cell_payload["ganti"] = ganti
+                    cell_payload["gaya_balon"] = "ganti"
+                elif gaya_balon in ("coret", "posisi", "ganti"):
+                    cell_payload["gaya_balon"] = gaya_balon
+                normalized_rebus.append(cell_payload)
         draft.rebus = normalized_rebus
         need_rerender = True
         if normalized_rebus and draft.gambar_status == "butuh_susunan_manual":
@@ -170,10 +181,9 @@ def update_draft(draft_id: int):
 
     db.session.commit()
 
-    # Jalankan validator ulang dan hitung ulang skor kesulitan (urutkan ulang nomor bila level berubah)
-    level_changed = bool("kesulitan" in data and data["kesulitan"])
+    # Jalankan validator ulang dan hitung ulang skor seragam per level TANPA mengacak nomor # soal
     summary = revalidate_job_drafts(
-        draft.job, reassign_difficulty=False, renumber_by_level=level_changed
+        draft.job, reassign_difficulty=False, renumber_by_level=False
     )
     db.session.refresh(draft)
 

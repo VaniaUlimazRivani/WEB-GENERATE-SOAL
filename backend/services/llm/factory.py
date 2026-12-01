@@ -29,10 +29,18 @@ def get_llm_provider(config: Mapping[str, object]) -> LLMProvider:
             if isinstance(raw_fallbacks, (list, tuple)) and raw_fallbacks
             else None
         )
+        raw_illus = config.get("GEMINI_ILLUSTRATION_MODELS")
+        illustration_models = (
+            list(raw_illus)
+            if isinstance(raw_illus, (list, tuple)) and raw_illus
+            else None
+        )
         return GeminiProvider(
             api_key=str(config.get("GEMINI_API_KEY", "")),
             model=str(config.get("GEMINI_MODEL", "gemini-3.1-flash-lite")),
             fallback_models=fallback_models,
+            illustration_models=illustration_models,
+            enable_native_image_gen=bool(config.get("GEMINI_IMAGE_GEN_ENABLED", False)),
         )
 
     raise LLMError(

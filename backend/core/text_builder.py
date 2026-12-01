@@ -97,16 +97,35 @@ def build_neutral_visual_description(
         desc = strip_em_dash(desc).strip().rstrip(".")
         coret_raw = cell.get("coret")
         coret = str(coret_raw).strip().upper() if coret_raw is not None else ""
+        ganti_raw = cell.get("ganti")
+        ganti = str(ganti_raw).strip().upper() if ganti_raw is not None else ""
+        gaya_balon = str(cell.get("gaya_balon") or "").strip().lower()
 
         if is_en:
-            if coret:
+            if coret and ganti:
+                sentences.append(
+                    f"{pos_label} is {desc} with a speech bubble showing {coret} crossed out and replaced by {ganti}."
+                )
+            elif coret and gaya_balon == "posisi":
+                sentences.append(
+                    f"{pos_label} is {desc} with a speech bubble masking letters and crossing out {coret}."
+                )
+            elif coret:
                 sentences.append(
                     f"{pos_label} is {desc} with a speech bubble containing the crossed-out letters {coret}."
                 )
             else:
                 sentences.append(f"{pos_label} is {desc}.")
         else:
-            if coret:
+            if coret and ganti:
+                sentences.append(
+                    f"{pos_label} ada {desc} dengan balon ucapan berisi huruf {coret} yang disilang diganti menjadi {ganti}."
+                )
+            elif coret and gaya_balon == "posisi":
+                sentences.append(
+                    f"{pos_label} ada {desc} dengan balon ucapan pola garis bawah dan huruf {coret} yang disilang."
+                )
+            elif coret:
                 sentences.append(
                     f"{pos_label} ada {desc} dengan balon ucapan berisi huruf {coret} yang dicoret."
                 )
@@ -148,11 +167,17 @@ def build_explanation(
         kata = str(cell.get("kata", "")).strip().upper()
         coret_raw = cell.get("coret")
         coret = str(coret_raw).strip().upper() if coret_raw is not None else ""
+        ganti_raw = cell.get("ganti")
+        ganti = str(ganti_raw).strip().upper() if ganti_raw is not None else ""
         icon_lang = str(cell.get("bahasa_ikon") or "").strip().lower()
         icon_meta = _lookup_icon(cell, icons_by_id=icons_by_id, icons_by_hex=icons_by_hex)
 
         if is_en:
-            if coret:
+            if coret and ganti:
+                parts.append(
+                    f"The icon represents {kata}; replacing {coret} with {ganti} gives {hasil}."
+                )
+            elif coret:
                 parts.append(
                     f"The icon represents {kata}; crossing out {coret} leaves {hasil}."
                 )
@@ -160,14 +185,22 @@ def build_explanation(
                 parts.append(f"The icon represents {kata}.")
         elif icon_lang == "en":
             nama_id = str(icon_meta.get("kata_utama") or icon_meta.get("nama_id") or kata).lower()
-            if coret:
+            if coret and ganti:
+                parts.append(
+                    f"Gambar {nama_id} (bahasa Inggris) adalah {kata}; huruf {coret} diganti {ganti} menjadi {hasil}."
+                )
+            elif coret:
                 parts.append(
                     f"Gambar {nama_id} (bahasa Inggris) adalah {kata}; huruf {coret} dicoret menjadi {hasil}."
                 )
             else:
                 parts.append(f"Gambar {nama_id} (bahasa Inggris) adalah {kata}.")
         else:
-            if coret:
+            if coret and ganti:
+                parts.append(
+                    f"Gambar {kata.lower()} adalah {kata}; huruf {coret} diganti {ganti} menjadi {hasil}."
+                )
+            elif coret:
                 parts.append(
                     f"Gambar {kata.lower()} adalah {kata}; huruf {coret} dicoret menjadi {hasil}."
                 )

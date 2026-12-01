@@ -17,6 +17,26 @@ DEFAULT_DIFFICULTY_WEIGHTS: dict[str, int] = {
 
 DEFAULT_COMPOSITION: dict[str, int] = {"Mudah": 4, "Sedang": 4, "Sulit": 2}
 DEFAULT_LEVEL_ORDER: list[str] = ["Mudah", "Sedang", "Sulit"]
+DEFAULT_LEVEL_SCORES: dict[str, int] = {
+    "Mudah": 5,
+    "Sedang": 7,
+    "Sulit": 10,
+}
+
+
+def get_level_score(
+    kesulitan: str, level_scores: dict[str, int] | None = None
+) -> int:
+    """Kembalikan skor seragam tetap berdasarkan tingkat kesulitan (bawaan: Mudah=5, Sedang=7, Sulit=10)."""
+    table = {**DEFAULT_LEVEL_SCORES, **(level_scores or {})}
+    key = (kesulitan or "").strip()
+    if key in table:
+        return int(table[key])
+    # Pencocokan tidak peka huruf besar/kecil
+    lower_map = {k.lower(): int(v) for k, v in table.items()}
+    if key.lower() in lower_map:
+        return lower_map[key.lower()]
+    return int(table.get("Sedang", 7))
 
 
 def calculate_difficulty_score(
@@ -45,6 +65,11 @@ def calculate_difficulty_score(
             if coret is not None and str(coret).strip():
                 skor += len(normalize_for_comparison(str(coret))) * int(
                     w["per_crossed_char"]
+                )
+            ganti = cell.get("ganti")
+            if ganti is not None and str(ganti).strip():
+                skor += len(normalize_for_comparison(str(ganti))) * int(
+                    w["per_added_char"]
                 )
         elif tipe == "huruf":
             teks = cell.get("teks")

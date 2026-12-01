@@ -19,6 +19,7 @@ import io
 import logging
 import re
 import xml.etree.ElementTree as ET
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -208,8 +209,122 @@ def recolor_twemoji_svg(svg_bytes: bytes) -> bytes:
     return ET.tostring(root, encoding="utf-8", xml_declaration=False)
 
 
+def is_custom_cartoon_svg(svg_bytes: bytes) -> bool:
+    """Deteksi apakah SVG adalah ilustrasi kartun kustom/AI (bukan Twemoji 36x36 standar)."""
+    try:
+        root = ET.fromstring(svg_bytes)
+    except ET.ParseError:
+        return False
+    vb = (root.get("viewBox") or "").strip()
+    if vb and vb not in ("0 0 36 36", "-0.6 -0.6 37.2 37.2"):
+        return True
+    raw_low = svg_bytes.lower()
+    if b"lineargradient" in raw_low or b"radialgradient" in raw_low:
+        return True
+    return False
+
+
+def remove_solid_white_background(
+    img: Image.Image, threshold: int = 236
+) -> Image.Image:
+    """Hapus latar putih solid di tepi gambar raster AI menjadi RGBA transparan."""
+    rgba = img.convert("RGBA")
+    w, h = rgba.size
+    if w < 4 or h < 4:
+        return rgba
+
+    px = rgba.load()
+    # Pastikan tepi memang dominan putih sebelum menghapus
+    border_samples = [
+        px[0, 0],
+        px[w - 1, 0],
+        px[0, h - 1],
+        px[w - 1, h - 1],
+        px[w // 2, 0],
+        px[w // 2, h - 1],
+    ]
+    white_corners = sum(
+        1 for r, g, b, a in border_samples if a > 200 and r >= threshold and g >= threshold and b >= threshold
+    )
+    if white_corners < 4:
+        return rgba
+
+    visited = bytearray(w * h)
+    q: deque[tuple[int, int]] = deque()
+    for x in range(w):
+        q.append((x, 0))
+        q.append((x, h - 1))
+    for y in range(1, h - 1):
+        q.append((0, y))
+        q.append((w - 1, y))
+
+    soft_threshold = max(205, threshold - 22)
+    while q:
+        x, y = q.popleft()
+        idx = y * w + x
+        if visited[idx]:
+            continue
+        visited[idx] = 1
+        r, g, b, a = px[x, y]
+        if a == 0:
+            continue
+        min_ch = min(r, g, b)
+        max_ch = max(r, g, b)
+        # Piksel dekat putih dengan saturasi sangat rendah
+        if min_ch >= threshold and (max_ch - min_ch) <= 22:
+            px[x, y] = (r, g, b, 0)
+            if x > 0:
+                q.append((x - 1, y))
+            if x + 1 < w:
+                q.append((x + 1, y))
+            if y > 0:
+                q.append((x, y - 1))
+            if y + 1 < h:
+                q.append((x, y + 1))
+        elif min_ch >= soft_threshold and (max_ch - min_ch) <= 20:
+            # Transisi tepi halus agar tidak bergerigi
+            factor = (threshold - min_ch) / max(1, (threshold - soft_threshold))
+            px[x, y] = (r, g, b, int(round(a * max(0.0, min(1.0, factor)))))
+
+    bbox = rgba.getbbox()
+    if bbox:
+        rgba = rgba.crop(bbox)
+    return rgba
+
+
+def recolor_rgba_image_to_red_palette(img: Image.Image) -> Image.Image:
+    """Konversi gambar RGBA kartun ke palet merah 3-tingkat dengan menjaga transparansi."""
+    rgba = img.convert("RGBA")
+    out = Image.new("RGBA", rgba.size, (0, 0, 0, 0))
+    src = rgba.load()
+    dst = out.load()
+    w, h = rgba.size
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = src[x, y]
+            if a == 0:
+                continue
+            lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+            if lum > 0.90:
+                dst[x, y] = (255, 255, 255, a)
+            elif lum > 0.42:
+                dst[x, y] = (217, 58, 60, a)
+            elif lum > 0.18:
+                dst[x, y] = (156, 31, 38, a)
+            else:
+                dst[x, y] = (107, 34, 38, a)
+    return out
+
+
 def outline_twemoji_svg_natural(svg_bytes: bytes) -> bytes:
-    """Pertahankan warna asli objek Twemoji + tambahkan garis tepi tipis #6B2226 agar rapi di latar krem."""
+    """Pertahankan warna asli objek Twemoji + tambahkan garis tepi tipis #6B2226.
+
+    Bila SVG adalah ilustrasi kartun animasi AI/kustom (sudah memiliki gradient dan outline sendiri),
+    pertahankan apa adanya agar detail kartun tidak tertimpa garis tipis Twemoji.
+    """
+    if is_custom_cartoon_svg(svg_bytes):
+        return svg_bytes
+
     ET.register_namespace("", "http://www.w3.org/2000/svg")
     root = ET.fromstring(svg_bytes)
 
@@ -238,6 +353,39 @@ def outline_twemoji_svg_natural(svg_bytes: bytes) -> bytes:
     root.append(wrapper)
 
     return ET.tostring(root, encoding="utf-8", xml_declaration=False)
+
+
+def load_icon_rgba_image(
+    kode_hex: str,
+    *,
+    size: int = ICON_RENDER_SIZE,
+    icon_color_mode: str = DEFAULT_ICON_COLOR_MODE,
+    cache_dir: Path | str = DEFAULT_CACHE_DIR,
+) -> tuple[Image.Image, str]:
+    """Muat ilustrasi ikon (prioritas PNG kartun AI/custom di cache, lalu SVG kartun/Twemoji)."""
+    code = (kode_hex or "").strip().lower()
+    if not code:
+        raise ImageRenderError("Kode ikon kosong.")
+
+    cache_path = Path(cache_dir)
+    png_file = cache_path / f"{code}.png"
+    mode = (icon_color_mode or DEFAULT_ICON_COLOR_MODE).strip().lower()
+
+    if png_file.exists() and png_file.stat().st_size > 20:
+        img = Image.open(png_file).convert("RGBA")
+        if mode == ICON_COLOR_MODE_RED:
+            img = recolor_rgba_image_to_red_palette(img)
+        img.thumbnail((size, size), Image.Resampling.LANCZOS)
+        return img, "png_cache"
+
+    raw_svg = get_twemoji_svg(code, cache_dir=cache_path)
+    if mode == ICON_COLOR_MODE_RED:
+        styled_svg = recolor_twemoji_svg(raw_svg)
+    else:
+        styled_svg = outline_twemoji_svg_natural(raw_svg)
+    icon_img, renderer_used = rasterize_svg_to_image(styled_svg, size=size)
+    icon_img.thumbnail((size, size), Image.Resampling.LANCZOS)
+    return icon_img, renderer_used
 
 
 def rasterize_svg_to_image(svg_bytes: bytes, size: int) -> tuple[Image.Image, str]:
@@ -345,6 +493,216 @@ def _draw_rounded_diagonal_strike(
     r = width / 2.0
     draw.ellipse([x0 - r, y0 - r, x0 + r, y0 + r], fill=color)
     draw.ellipse([x1 - r, y1 - r, x1 + r, y1 + r], fill=color)
+
+
+def _draw_red_x_cross(
+    draw: ImageDraw.ImageDraw,
+    x0: int,
+    y0: int,
+    x1: int,
+    y1: int,
+    color: str = COLOR_RED,
+    width: int = 5,
+) -> None:
+    """Gambar tanda silang merah 'X' tebal berujung membulat di atas potongan huruf."""
+    _draw_rounded_diagonal_strike(draw, x0, y0, x1, y1, color=color, width=width)
+    _draw_rounded_diagonal_strike(draw, x0, y1, x1, y0, color=color, width=width)
+
+
+def _draw_comic_bubble_frame(
+    draw: ImageDraw.ImageDraw,
+    bx0: int,
+    by0: int,
+    bx1: int,
+    by1: int,
+    tail_tip: tuple[int, int],
+    outline_color: str = "#2F2F2F",
+    outline_width: int = 3,
+) -> None:
+    """Gambar bingkai balon ucapan putih sudut membulat berekor menunjuk ke ikon."""
+    bw = bx1 - bx0
+    radius = min(22, (by1 - by0) // 2)
+    tail_base_1 = (bx0 + int(bw * 0.45), by1 - 8)
+    tail_base_2 = (bx0 + int(bw * 0.65), by1 - 8)
+
+    draw.rounded_rectangle(
+        [bx0, by0, bx1, by1],
+        radius=radius,
+        fill=COLOR_WHITE,
+        outline=outline_color,
+        width=outline_width,
+    )
+    draw.polygon([tail_base_1, tail_base_2, tail_tip], fill=COLOR_WHITE)
+    draw.line([tail_base_1, tail_tip], fill=outline_color, width=outline_width)
+    draw.line([tail_base_2, tail_tip], fill=outline_color, width=outline_width)
+    # Tutup garis sambungan di dalam balon agar rapi
+    draw.rounded_rectangle(
+        [bx0 + outline_width, by0 + outline_width, bx1 - outline_width, by1 - outline_width],
+        radius=max(4, radius - outline_width),
+        fill=COLOR_WHITE,
+    )
+
+
+def _draw_swap_speech_bubble(
+    draw: ImageDraw.ImageDraw,
+    old_text: str,
+    new_text: str,
+    icon_x0: int,
+    icon_y0: int,
+    cell_x0: int,
+    cell_y0: int,
+    cell_x1: int,
+    font_path: Path | str,
+) -> BoxInfo:
+    """Gambar balon ucapan gaya Tebak Gambar: ❌LAMA = BARU di atas ikon."""
+    full_text = f"{old_text} = {new_text}"
+    chosen_size = 38 if len(full_text) <= 7 else 32
+    font = _load_poppins_font(chosen_size, font_path)
+    tb_full = draw.textbbox((0, 0), full_text, font=font)
+    tw = tb_full[2] - tb_full[0]
+    th = tb_full[3] - tb_full[1]
+
+    pad_x = 22
+    pad_y = 14
+    bw = max(124, tw + pad_x * 2)
+    bh = max(64, th + pad_y * 2)
+
+    bx0 = max(cell_x0 + 12, min(cell_x1 - bw - 12, icon_x0 - int(bw * 0.25)))
+    by0 = max(cell_y0 + 10, icon_y0 - int(bh * 0.45))
+    bx1 = bx0 + bw
+    by1 = by0 + bh
+
+    tail_tip = (bx0 + int(bw * 0.62), by1 + 16)
+    _draw_comic_bubble_frame(draw, bx0, by0, bx1, by1, tail_tip=tail_tip)
+
+    bcx = (bx0 + bx1) / 2.0
+    bcy = (by0 + by1) / 2.0
+    tx = int(round(bcx - tw / 2.0 - tb_full[0]))
+    ty = int(round(bcy - th / 2.0 - tb_full[1]))
+    draw.text((tx, ty), full_text, fill="#222222", font=font)
+
+    # Silang merah 'X' tepat di atas potongan `old_text`
+    tb_old = draw.textbbox((tx, ty), old_text, font=font)
+    _draw_red_x_cross(
+        draw,
+        int(tb_old[0]) - 3,
+        int(tb_old[1]) - 3,
+        int(tb_old[2]) + 3,
+        int(tb_old[3]) + 3,
+        color=COLOR_RED,
+        width=5,
+    )
+
+    return BoxInfo(
+        x0=int(bx0),
+        y0=int(by0),
+        x1=int(bx1),
+        y1=int(by1),
+        text=full_text,
+        font_size=chosen_size,
+        cell_type="balon",
+    )
+
+
+def _draw_position_speech_bubble(
+    draw: ImageDraw.ImageDraw,
+    kata: str,
+    coret: str,
+    icon_x0: int,
+    icon_y0: int,
+    cell_x0: int,
+    cell_y0: int,
+    cell_x1: int,
+    font_path: Path | str,
+) -> BoxInfo:
+    """Gambar balon ucapan gaya pola garis bawah + silang merah (contoh: _ _ ❌KU atau ❌U _ _ _ _)."""
+    word = (kata or "").strip().upper()
+    cut = (coret or "").strip().upper()
+    idx = word.find(cut) if (word and cut) else -1
+    if idx < 0:
+        return _draw_crossed_speech_bubble(
+            draw, cut, icon_x0, icon_y0, cell_x0, cell_y0, font_path
+        )
+
+    prefix_count = idx
+    suffix_count = max(0, len(word) - (idx + len(cut)))
+
+    chosen_size = 36 if len(word) <= 6 else 30
+    font = _load_poppins_font(chosen_size, font_path)
+    tb_cut = draw.textbbox((0, 0), cut, font=font)
+    cut_w = tb_cut[2] - tb_cut[0]
+    cut_h = tb_cut[3] - tb_cut[1]
+
+    bar_w = 22 if len(word) <= 6 else 17
+    bar_gap = 7
+    section_gap = 10
+
+    prefix_w = (prefix_count * bar_w + max(0, prefix_count - 1) * bar_gap) if prefix_count else 0
+    suffix_w = (suffix_count * bar_w + max(0, suffix_count - 1) * bar_gap) if suffix_count else 0
+    total_w = (
+        prefix_w
+        + (section_gap if prefix_count else 0)
+        + cut_w
+        + (section_gap if suffix_count else 0)
+        + suffix_w
+    )
+
+    pad_x = 22
+    pad_y = 16
+    bw = max(124, total_w + pad_x * 2)
+    bh = max(64, cut_h + pad_y * 2)
+
+    bx0 = max(cell_x0 + 12, min(cell_x1 - bw - 12, icon_x0 - int(bw * 0.25)))
+    by0 = max(cell_y0 + 10, icon_y0 - int(bh * 0.45))
+    bx1 = bx0 + bw
+    by1 = by0 + bh
+
+    tail_tip = (bx0 + int(bw * 0.62), by1 + 16)
+    _draw_comic_bubble_frame(draw, bx0, by0, bx1, by1, tail_tip=tail_tip)
+
+    cur_x = int(round((bx0 + bx1) / 2.0 - total_w / 2.0))
+    baseline_y = int(round((by0 + by1) / 2.0 + cut_h / 2.0 - 2))
+
+    # Garis bawah untuk huruf yang dipertahankan di depan
+    for _ in range(prefix_count):
+        draw.line([(cur_x, baseline_y), (cur_x + bar_w, baseline_y)], fill="#222222", width=4)
+        cur_x += bar_w + bar_gap
+    if prefix_count:
+        cur_x += section_gap - bar_gap
+
+    # Potongan huruf yang disilang merah 'X'
+    cut_tx = cur_x - int(tb_cut[0])
+    cut_ty = int(round((by0 + by1) / 2.0 - cut_h / 2.0 - tb_cut[1]))
+    draw.text((cut_tx, cut_ty), cut, fill="#222222", font=font)
+    actual_cut_tb = draw.textbbox((cut_tx, cut_ty), cut, font=font)
+    _draw_red_x_cross(
+        draw,
+        int(actual_cut_tb[0]) - 3,
+        int(actual_cut_tb[1]) - 3,
+        int(actual_cut_tb[2]) + 3,
+        int(actual_cut_tb[3]) + 3,
+        color=COLOR_RED,
+        width=5,
+    )
+    cur_x += cut_w
+
+    # Garis bawah untuk huruf yang dipertahankan di belakang
+    if suffix_count:
+        cur_x += section_gap
+        for _ in range(suffix_count):
+            draw.line([(cur_x, baseline_y), (cur_x + bar_w, baseline_y)], fill="#222222", width=4)
+            cur_x += bar_w + bar_gap
+
+    pattern_label = ("_ " * prefix_count) + cut + (" _" * suffix_count)
+    return BoxInfo(
+        x0=int(bx0),
+        y0=int(by0),
+        x1=int(bx1),
+        y1=int(by1),
+        text=pattern_label.strip(),
+        font_size=chosen_size,
+        cell_type="balon",
+    )
 
 
 def _draw_crossed_speech_bubble(
@@ -482,16 +840,11 @@ def render_rebus_card(
                     f"Sel ikon ke-{idx + 1} ({cell.get('kata')}) tidak memiliki kode_hex Twemoji."
                 )
 
-            raw_svg = get_twemoji_svg(kode_hex, cache_dir=cache_dir)
-            if (icon_color_mode or DEFAULT_ICON_COLOR_MODE).strip().lower() == ICON_COLOR_MODE_RED:
-                styled_svg = recolor_twemoji_svg(raw_svg)
-            else:
-                styled_svg = outline_twemoji_svg_natural(raw_svg)
-            icon_img, renderer_used = rasterize_svg_to_image(
-                styled_svg, size=ICON_RENDER_SIZE
-            )
-            icon_img.thumbnail(
-                (ICON_RENDER_SIZE, ICON_RENDER_SIZE), Image.Resampling.LANCZOS
+            icon_img, renderer_used = load_icon_rgba_image(
+                kode_hex,
+                size=ICON_RENDER_SIZE,
+                icon_color_mode=icon_color_mode,
+                cache_dir=cache_dir,
             )
 
             ix = int(round(cx - icon_img.width / 2.0))
@@ -512,16 +865,44 @@ def render_rebus_card(
 
             coret_raw = cell.get("coret")
             coret = str(coret_raw).strip().upper() if coret_raw is not None else ""
+            ganti_raw = cell.get("ganti")
+            ganti = str(ganti_raw).strip().upper() if ganti_raw is not None else ""
+            gaya_balon = str(cell.get("gaya_balon") or "").strip().lower()
             if coret:
-                b_box = _draw_crossed_speech_bubble(
-                    draw,
-                    coret,
-                    icon_x0=ix,
-                    icon_y0=iy,
-                    cell_x0=cell_x0,
-                    cell_y0=cell_y0,
-                    font_path=font_path,
-                )
+                if ganti:
+                    b_box = _draw_swap_speech_bubble(
+                        draw,
+                        coret,
+                        ganti,
+                        icon_x0=ix,
+                        icon_y0=iy,
+                        cell_x0=cell_x0,
+                        cell_y0=cell_y0,
+                        cell_x1=cell_x1,
+                        font_path=font_path,
+                    )
+                elif gaya_balon == "posisi":
+                    b_box = _draw_position_speech_bubble(
+                        draw,
+                        str(cell.get("kata", "")),
+                        coret,
+                        icon_x0=ix,
+                        icon_y0=iy,
+                        cell_x0=cell_x0,
+                        cell_y0=cell_y0,
+                        cell_x1=cell_x1,
+                        font_path=font_path,
+                    )
+                else:
+                    b_box = _draw_crossed_speech_bubble(
+                        draw,
+                        coret,
+                        icon_x0=ix,
+                        icon_y0=iy,
+                        cell_x0=cell_x0,
+                        cell_y0=cell_y0,
+                        font_path=font_path,
+                    )
                 b_box.cell_index = idx
                 bubble_boxes.append(b_box)
 

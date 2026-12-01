@@ -454,6 +454,11 @@ def test_vania_features_auto_volume_level_order_move_mix_and_icon_gen(client, au
         assert [d["urutan"] for d in bab_drafts] == list(range(1, 11))
         levels = [rank[d["kesulitan"]] for d in bab_drafts]
         assert levels == sorted(levels)
+        # Skor seragam per level: Mudah=5, Sedang=7, Sulit=10 -> total 10 soal = 68
+        expected_score_map = {"Mudah": 5, "Sedang": 7, "Sulit": 10}
+        for d in bab_drafts:
+            assert d["kesulitan_skor"] == expected_score_map[d["kesulitan"]]
+        assert sum(d["kesulitan_skor"] for d in bab_drafts) == 68
         # Cek mode campuran: minimal 1 ikon EN & 1 ikon ID dalam 1 gambar soal
         first_langs = {
             c.get("bahasa_ikon")
@@ -461,6 +466,32 @@ def test_vania_features_auto_volume_level_order_move_mix_and_icon_gen(client, au
             if c.get("tipe") == "ikon"
         }
         assert first_langs == {"id", "en"}
+
+    # 2b. Edit & Buat Ulang pada soal #3 TIDAK boleh mengubah nomor #3 atau mengacak nomor lain
+    bab1_before = sorted(
+        [d for d in job["drafts"] if d["bab"] == 1], key=lambda x: x["urutan"]
+    )
+    target_no3 = bab1_before[2]
+    assert target_no3["urutan"] == 3
+    patch_no3 = client.patch(
+        f"/api/drafts/{target_no3['id']}",
+        headers=auth_headers,
+        json={"kesulitan": "Sulit"},
+    )
+    assert patch_no3.status_code == 200
+    assert patch_no3.get_json()["draft"]["urutan"] == 3
+    assert patch_no3.get_json()["draft"]["kesulitan_skor"] == 10
+
+    regen_no3 = client.post(
+        f"/api/drafts/{target_no3['id']}/regenerate",
+        headers=auth_headers,
+        json={},
+    )
+    assert regen_no3.status_code == 200
+    assert regen_no3.get_json()["draft"]["urutan"] == 3
+    assert regen_no3.get_json()["draft"]["bab"] == 1
+    assert regen_no3.get_json()["draft"]["kesulitan"] == "Sulit"
+    assert regen_no3.get_json()["draft"]["kesulitan_skor"] == 10
 
     # 3. Fitur pindah soal (naik/turun & pindah bab)
     bab1 = sorted(
@@ -483,16 +514,28 @@ def test_vania_features_auto_volume_level_order_move_mix_and_icon_gen(client, au
     assert move_bab.status_code == 200
     assert move_bab.get_json()["draft"]["bab"] == 2
 
-    # 4. Generate Ikon otomatis + unggah SVG custom
-    gen_icon = client.post(
+    # 4. Generate Ikon otomatis (mode Twemoji & mode Kartun Animasi AI) + unggah SVG custom
+    gen_twemoji = client.post(
         "/api/icons/generate",
         headers=auth_headers,
-        json={"query": "pizza"},
+        json={"query": "pizza", "mode": "twemoji"},
     )
-    assert gen_icon.status_code == 200
-    sugg = gen_icon.get_json()["suggestion"]
+    assert gen_twemoji.status_code == 200
+    sugg = gen_twemoji.get_json()["suggestion"]
     assert sugg["kode_hex"] == "1f355"
     assert sugg["nama_id"] == "pizza"
+
+    gen_cartoon = client.post(
+        "/api/icons/generate",
+        headers=auth_headers,
+        json={"query": "becak", "mode": "ai_cartoon", "style_note": "kartun 2D ceria"},
+    )
+    assert gen_cartoon.status_code == 200
+    cartoon_body = gen_cartoon.get_json()
+    assert cartoon_body["mode"] == "ai_cartoon"
+    assert cartoon_body["suggestion"]["kode_hex"].startswith("ai_")
+    assert cartoon_body["artwork"]["format"] == "svg"
+    assert "<svg" in cartoon_body["artwork"]["svg_content"].lower()
 
     custom_create = client.post(
         "/api/icons",
@@ -503,13 +546,77 @@ def test_vania_features_auto_volume_level_order_move_mix_and_icon_gen(client, au
             "kata_utama": "bintang",
             "nama_en": "star",
             "deskripsi_netral": "bentuk bersudut lima berwarna kuning cerah",
-            "svg_content": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36"><circle cx="18" cy="18" r="14" fill="#FFD43B"/></svg>',
+            "svg_content": cartoon_body["artwork"]["svg_content"],
         },
     )
     assert custom_create.status_code == 201
-    svg_resp = client.get("/api/icons/custom_bintang_uji/svg", headers=auth_headers)
-    assert svg_resp.status_code == 200
-    assert b"#FFD43B" in svg_resp.data
+    created_icon_id = custom_create.get_json()["id"]
+    img_resp = client.get("/api/icons/custom_bintang_uji/image", headers=auth_headers)
+    assert img_resp.status_code == 200
+    assert b"<svg" in img_resp.data
+
+    # Uji 1-klik upgrade ikon katalog ke Kartun Animasi AI
+    illus_resp = client.post(
+        f"/api/icons/{created_icon_id}/illustrate",
+        headers=auth_headers,
+        json={"style_note": "kartun lucu"},
+    )
+    assert illus_resp.status_code == 200
+    assert "kartun_ai" in illus_resp.get_json()["icon"]["tag"]
+
+    # Uji edit penuh ikon (nama, sinonim, ambigu, deskripsi, tag, & SVG baru) dan pastikan tetap tersimpan meski seed_all dijalankan ulang
+    from backend.seeds.seed_db import seed_all
+
+    edit_icon = client.patch(
+        f"/api/icons/{created_icon_id}",
+        headers=auth_headers,
+        json={
+            "kode_hex": "custom_bintang_uji",
+            "nama_id": "bintang_kartun",
+            "kata_utama": "bintang_kartun",
+            "ambigu": True,
+            "sinonim": ["kejora", "gemintang"],
+            "nama_en": "cartoon_star",
+            "deskripsi_netral": "bentuk bersudut lima berkilau keemasan",
+            "deskripsi_netral_en": "a glowing golden five-pointed shape",
+            "tag": ["alam", "kartun_ai", "teredit"],
+            "svg_content": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><circle cx="128" cy="128" r="90" fill="#12B886" stroke="#2B1B17" stroke-width="5"/></svg>',
+        },
+    )
+    assert edit_icon.status_code == 200
+    edited = edit_icon.get_json()
+    assert edited["nama_id"] == "bintang_kartun"
+    assert edited["ambigu"] is True
+    assert edited["sinonim"] == ["kejora", "gemintang"]
+    assert "teredit" in edited["tag"]
+
+    # Pastikan editan pada ikon bawaan (seed) tidak tertimpa saat seed_all() dijalankan lagi
+    first_seed = client.get("/api/icons", headers=auth_headers).get_json()["icons"][0]
+    seed_edit = client.patch(
+        f"/api/icons/{first_seed['id']}",
+        headers=auth_headers,
+        json={
+            "ambigu": not first_seed["ambigu"],
+            "deskripsi_netral_en": "custom edited seed description",
+            "sinonim": ["edit_sinonim"],
+        },
+    )
+    assert seed_edit.status_code == 200
+    seed_all(client.application)
+    reloaded = [
+        ic
+        for ic in client.get("/api/icons", headers=auth_headers).get_json()["icons"]
+        if ic["id"] == first_seed["id"]
+    ][0]
+    assert reloaded["ambigu"] is (not first_seed["ambigu"])
+    assert reloaded["deskripsi_netral_en"] == "custom edited seed description"
+    assert reloaded["sinonim"] == ["edit_sinonim"]
+
+    # Verifikasi gambar baru ikut tersimpan
+    img_after = client.get("/api/icons/custom_bintang_uji/image", headers=auth_headers)
+    assert img_after.status_code == 200
+    assert b"#12B886" in img_after.data
+
     # Bersihkan berkas SVG uji agar tidak mengotori cache proyek
     from pathlib import Path
     test_svg = Path(client.application.config["TWEMOJI_CACHE_DIR"]) / "custom_bintang_uji.svg"

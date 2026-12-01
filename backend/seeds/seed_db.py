@@ -5,13 +5,14 @@ from __future__ import annotations
 from flask import Flask
 from sqlalchemy import inspect, text
 
-from backend.core.difficulty import DEFAULT_DIFFICULTY_WEIGHTS
+from backend.core.difficulty import DEFAULT_DIFFICULTY_WEIGHTS, DEFAULT_LEVEL_SCORES
 from backend.extensions import db
 from backend.models import Icon, Package, Setting, User
 from backend.seeds.icons_seed import SEED_ICONS
 
 DEFAULT_SETTINGS: dict[str, object] = {
     "bobot_skor": DEFAULT_DIFFICULTY_WEIGHTS,
+    "skor_per_level": DEFAULT_LEVEL_SCORES,
     "warna_latar": "#FDE5C9",
     "warna_pastel": ["#FDE5C9"],
     "mode_netral": True,
@@ -230,7 +231,7 @@ def seed_all(app: Flask) -> dict[str, int]:
                 if "per_extra_cell" not in existing_setting.nilai:
                     existing_setting.nilai = nilai
 
-        # 4. Seed katalog ikon & sinkronkan kata_utama, ambigu, serta sinonim bersih
+        # 4. Seed katalog ikon (hanya tambahkan ikon baru / isi field kosong; JANGAN timpa editan user)
         existing_icons = {ic.kode_hex: ic for ic in Icon.query.all()}
         for icon_data in SEED_ICONS:
             existing_ic = existing_icons.get(icon_data["kode_hex"])
@@ -240,17 +241,8 @@ def seed_all(app: Flask) -> dict[str, int]:
             else:
                 if not existing_ic.kata_utama:
                     existing_ic.kata_utama = icon_data["kata_utama"]
-                existing_ic.ambigu = bool(icon_data["ambigu"])
-                if icon_data.get("deskripsi_netral_en") and existing_ic.deskripsi_netral_en != icon_data["deskripsi_netral_en"]:
+                if not existing_ic.deskripsi_netral_en and icon_data.get("deskripsi_netral_en"):
                     existing_ic.deskripsi_netral_en = icon_data["deskripsi_netral_en"]
-                desc_lower = (existing_ic.deskripsi_netral or "").lower()
-                cleaned_sin = [
-                    s
-                    for s in (existing_ic.sinonim or [])
-                    if s.lower() not in desc_lower.split()
-                ]
-                if len(cleaned_sin) != len(existing_ic.sinonim or []):
-                    existing_ic.sinonim = icon_data["sinonim"]
 
         db.session.commit()
 

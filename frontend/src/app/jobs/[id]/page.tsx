@@ -216,14 +216,7 @@ export default function JobReviewPage() {
     setFeedback(null);
     try {
       const res = await updateDraft(draftId, payload);
-      if (payload.kesulitan && jobId) {
-        // Muat ulang job agar penomoran #1..#10 sesuai level terbaru tersinkron penuh
-        const refreshed = await fetchJobDetail(jobId);
-        setJob(refreshed.job);
-        setSummary(refreshed.ringkasan);
-      } else {
-        applyDraftUpdate(res.draft, res.ringkasan);
-      }
+      applyDraftUpdate(res.draft, res.ringkasan);
       setFeedback({
         type: "success",
         message: `Draf #${res.draft.urutan} disimpan dan divalidasi ulang (${res.draft.validasi.status}).`,
@@ -234,6 +227,7 @@ export default function JobReviewPage() {
         message:
           err instanceof ApiError ? err.message : "Gagal menyimpan perubahan.",
       });
+      throw err;
     } finally {
       setBusyDraftId(null);
     }
@@ -584,28 +578,36 @@ export default function JobReviewPage() {
               const babSummary = summary?.komposisi_per_bab?.[String(babNum)];
               return (
                 <section key={babNum} className="space-y-4">
-                  {babNumbers.length > 1 && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-brand-navy text-white px-4 py-2.5 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-brand-navy text-white px-4 py-2.5 shadow-sm">
+                    <div className="flex flex-wrap items-center gap-2.5">
                       <h2 className="text-sm sm:text-base font-bold">
                         Bab {babNum} ({babDrafts.length} soal)
                       </h2>
-                      {babSummary && (
-                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                          <span>
-                            Disetujui: <strong>{babSummary.disetujui}/{babSummary.jumlah}</strong>
-                          </span>
-                          {Object.entries(babSummary.target).map(([lvl, tgt]) => (
-                            <span
-                              key={lvl}
-                              className="rounded bg-white/15 px-2 py-0.5 font-medium"
-                            >
-                              {lvl}: {babSummary.komposisi_disetujui.aktual?.[lvl] ?? 0}/{tgt}
-                            </span>
-                          ))}
-                        </div>
+                      {babSummary && typeof babSummary.total_skor === "number" && (
+                        <span className="rounded-md bg-studio-lime text-[#123F34] px-2 py-0.5 text-xs font-bold">
+                          Total skor: {babSummary.total_skor} poin
+                        </span>
                       )}
                     </div>
-                  )}
+                    {babSummary && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span>
+                          Disetujui:{" "}
+                          <strong>
+                            {babSummary.disetujui}/{babSummary.jumlah}
+                          </strong>
+                        </span>
+                        {Object.entries(babSummary.target).map(([lvl, tgt]) => (
+                          <span
+                            key={lvl}
+                            className="rounded bg-white/15 px-2 py-0.5 font-medium"
+                          >
+                            {lvl}: {babSummary.komposisi_disetujui.aktual?.[lvl] ?? 0}/{tgt}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
 
                   <div className="space-y-5">
                     {babDrafts.map((draft, idx) => (

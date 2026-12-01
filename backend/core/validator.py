@@ -203,7 +203,7 @@ def validate_no_leak(
 
         # Hapus frasa keterangan huruf balon/tulisan agar tidak keliru dideteksi
         desc_for_icon_check = re.sub(
-            r"(?:dengan balon ucapan berisi huruf [A-Z]+ yang dicoret|ada tulisan [A-Z]+|containing the crossed-out letters [A-Z]+|is the text [A-Z]+)",
+            r"(?:dengan balon ucapan berisi huruf [A-Z]+ yang disilang diganti menjadi [A-Z]+|dengan balon ucapan pola garis bawah dan huruf [A-Z]+ yang disilang|dengan balon ucapan berisi huruf [A-Z]+ yang dicoret|ada tulisan [A-Z]+|with a speech bubble showing [A-Z]+ crossed out and replaced by [A-Z]+|with a speech bubble masking letters and crossing out [A-Z]+|containing the crossed-out letters [A-Z]+|is the text [A-Z]+)",
             "",
             deskripsi_visual or "",
             flags=re.IGNORECASE,

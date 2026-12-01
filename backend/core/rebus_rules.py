@@ -40,6 +40,19 @@ def evaluate_cell(cell: dict[str, Any]) -> str:
             raise RuleError(
                 f"Potongan coretan '{coret}' tidak ditemukan pada kata '{kata}'."
             )
+
+        ganti_raw = cell.get("ganti")
+        if ganti_raw is not None and str(ganti_raw).strip() != "":
+            ganti = normalize_for_comparison(str(ganti_raw))
+            if not _LETTERS_ONLY_RE.match(ganti):
+                raise RuleError(f"Huruf pengganti '{ganti_raw}' harus berupa huruf A-Z.")
+            if not (1 <= len(ganti) <= 3):
+                raise RuleError(
+                    f"Huruf pengganti '{ganti}' pada '{kata}' harus 1 sampai 3 huruf (saat ini {len(ganti)})."
+                )
+            # Ganti hanya kemunculan pertama (gaya balon ❌LAMA = BARU)
+            return kata.replace(coret, ganti, 1)
+
         # Hapus hanya kemunculan pertama sesuai spesifikasi
         result = kata.replace(coret, "", 1)
         if not result:
@@ -73,18 +86,24 @@ def is_all_plain_icons(rebus: list[dict[str, Any]]) -> bool:
 
 
 def has_crossed_icon_followed_by_letter(rebus: list[dict[str, Any]]) -> bool:
-    """True bila minimal satu sel ikon punya coretan DAN diikuti sel huruf tambahan."""
-    for idx in range(len(rebus) - 1):
-        curr = rebus[idx]
-        nxt = rebus[idx + 1]
-        if (
-            str(curr.get("tipe", "")).lower() == "ikon"
-            and curr.get("coret") is not None
-            and str(curr.get("coret")).strip() != ""
-            and str(nxt.get("tipe", "")).lower() == "huruf"
-        ):
+    """True bila soal memiliki transformasi menantang:
+    - minimal satu sel ikon bercoret yang diikuti sel huruf tambahan (gaya klasik), ATAU
+    - minimal satu sel ikon berganti huruf langsung (`❌LAMA = BARU`), ATAU
+    - minimal dua sel ikon bercoret (gaya hapus posisi `_ _ ❌` seperti Paku + Lele + Udang).
+    """
+    crossed_icons = 0
+    for idx, curr in enumerate(rebus):
+        if str(curr.get("tipe", "")).lower() != "ikon":
+            continue
+        has_coret = curr.get("coret") is not None and str(curr.get("coret")).strip() != ""
+        has_ganti = curr.get("ganti") is not None and str(curr.get("ganti")).strip() != ""
+        if has_coret and has_ganti:
             return True
-    return False
+        if has_coret:
+            crossed_icons += 1
+            if idx + 1 < len(rebus) and str(rebus[idx + 1].get("tipe", "")).lower() == "huruf":
+                return True
+    return crossed_icons >= 2
 
 
 def has_ambiguous_icon(
@@ -122,14 +141,23 @@ def export_rebus_cells(rebus: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 if coret_raw is not None and str(coret_raw).strip()
                 else None
             )
-            exported.append(
-                {
-                    "tipe": "ikon",
-                    "kode_hex": str(cell.get("kode_hex", "")).strip().lower(),
-                    "kata": normalize_for_comparison(str(cell.get("kata", ""))),
-                    "coret": coret_val,
-                }
+            ganti_raw = cell.get("ganti")
+            ganti_val = (
+                normalize_for_comparison(str(ganti_raw))
+                if ganti_raw is not None and str(ganti_raw).strip()
+                else None
             )
+            entry: dict[str, Any] = {
+                "tipe": "ikon",
+                "kode_hex": str(cell.get("kode_hex", "")).strip().lower(),
+                "kata": normalize_for_comparison(str(cell.get("kata", ""))),
+                "coret": coret_val,
+            }
+            if ganti_val:
+                entry["ganti"] = ganti_val
+            if cell.get("gaya_balon"):
+                entry["gaya_balon"] = str(cell["gaya_balon"]).strip().lower()
+            exported.append(entry)
         elif tipe == "huruf":
             exported.append(
                 {

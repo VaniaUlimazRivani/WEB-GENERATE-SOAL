@@ -36,6 +36,8 @@ export interface RebusItem {
   kode_hex?: string;
   kata?: string;
   coret?: string | null;
+  ganti?: string | null;
+  gaya_balon?: "coret" | "posisi" | "ganti" | string;
   teks?: string;
   ikon_id?: number | null;
   bahasa_ikon?: "id" | "en" | string;
@@ -108,6 +110,7 @@ export interface BabCompositionSummary {
   bab: number;
   jumlah: number;
   disetujui: number;
+  total_skor?: number;
   target: Record<string, number>;
   komposisi_disetujui: CompositionCheck;
 }
@@ -149,6 +152,7 @@ export interface DifficultyWeights {
 
 export interface RuntimeSettings {
   bobot_skor: DifficultyWeights;
+  skor_per_level?: Record<string, number>;
   warna_pastel: string[];
   mode_netral: boolean;
   gaya_warna_ikon?: "natural" | "red_monochrome" | string;

@@ -60,6 +60,15 @@ class Config:
         for m in os.getenv("GEMINI_FALLBACK_MODELS", "").split(",")
         if m.strip()
     ]
+    GEMINI_ILLUSTRATION_MODELS = [
+        m.strip()
+        for m in os.getenv("GEMINI_ILLUSTRATION_MODELS", "").split(",")
+        if m.strip()
+    ]
+    GEMINI_IMAGE_GEN_ENABLED = (
+        os.getenv("GEMINI_IMAGE_GEN_ENABLED", "false").strip().lower()
+        in ("1", "true", "yes")
+    )
 
     ADMIN_CLIENT = os.getenv("ADMIN_CLIENT", "file").strip().lower()
     FILE_ADMIN_DATA_DIR = os.getenv(

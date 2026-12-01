@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import base64
+import io
 import logging
 import time
 from typing import Any
 
 import requests
+from PIL import Image
 
+from backend.core.image_renderer import remove_solid_white_background
 from backend.services.llm.base import LLMError, LLMProvider
 
 logger = logging.getLogger(__name__)
@@ -34,6 +38,19 @@ class GeminiProvider(LLMProvider):
         "gemini-2.5-flash",
         "gemini-flash-lite-latest",
     )
+    DEFAULT_ILLUSTRATION_MODELS = (
+        "gemini-3.5-flash",
+        "gemini-3.6-flash",
+        "gemini-3.8-flash",
+        "gemini-3.1-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash-lite",
+    )
+    DEFAULT_IMAGE_GEN_MODELS = (
+        "gemini-3.1-flash-image",
+        "gemini-2.5-flash-image",
+        "gemini-3.1-flash-lite-image",
+    )
     RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
     FALLBACK_STATUS_CODES = {404, 429, 500, 502, 503, 504}
 
@@ -43,6 +60,8 @@ class GeminiProvider(LLMProvider):
         model: str = "gemini-3.1-flash-lite",
         timeout: int = 60,
         fallback_models: list[str] | tuple[str, ...] | None = None,
+        illustration_models: list[str] | tuple[str, ...] | None = None,
+        enable_native_image_gen: bool = False,
     ) -> None:
         super().__init__()
         if not api_key:
@@ -54,6 +73,7 @@ class GeminiProvider(LLMProvider):
         self.model = model
         self.model_name = model
         self.timeout = timeout
+        self.enable_native_image_gen = bool(enable_native_image_gen)
         candidates = (
             list(fallback_models)
             if fallback_models is not None
@@ -65,9 +85,91 @@ class GeminiProvider(LLMProvider):
             if clean and clean not in self.candidate_models:
                 self.candidate_models.append(clean)
 
+        illus_source = (
+            list(illustration_models)
+            if illustration_models is not None
+            else list(self.DEFAULT_ILLUSTRATION_MODELS)
+        )
+        self.illustration_models: list[str] = []
+        for candidate in [*illus_source, *self.candidate_models]:
+            clean = candidate.strip()
+            if clean and clean not in self.illustration_models:
+                self.illustration_models.append(clean)
+
+    def _generate_raster_cartoon_png(
+        self,
+        *,
+        subject: str,
+        style_note: str = "",
+    ) -> tuple[bytes, str] | None:
+        """Gunakan model Gemini Image Generation native bila diaktifkan dan tersedia kuota."""
+        if not self.enable_native_image_gen:
+            return None
+
+        style_extra = f", {style_note}" if style_note else ""
+        prompt = (
+            f"Cute 2D cartoon animation illustration of {subject}{style_extra}, "
+            "expressive playful children's game art style like Tebak Gambar, vibrant natural colors, "
+            "clean bold dark outline, cel-shading with glossy highlights, single centered object, "
+            "isolated on a completely flat pure solid white #FFFFFF background, "
+            "no text, no letters, no watermark, no background scenery, square composition."
+        )
+        headers = {
+            "x-goog-api-key": self.api_key,
+            "Content-Type": "application/json",
+        }
+        payload = {
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {"responseModalities": ["IMAGE"]},
+        }
+        for active_model in self.DEFAULT_IMAGE_GEN_MODELS:
+            url = f"{self.API_BASE}/{active_model}:generateContent"
+            try:
+                resp = requests.post(
+                    url, headers=headers, json=payload, timeout=max(self.timeout, 75)
+                )
+            except requests.RequestException as exc:
+                logger.warning("Gemini image model %s gagal diakses: %s", active_model, exc)
+                continue
+
+            if not resp.ok:
+                logger.warning(
+                    "Gemini image model %s mengembalikan HTTP %d; fallback ke kartun vektor AI.",
+                    active_model,
+                    resp.status_code,
+                )
+                continue
+
+            body = resp.json()
+            candidates = body.get("candidates") or []
+            if not candidates:
+                continue
+            parts = (candidates[0].get("content") or {}).get("parts") or []
+            for part in parts:
+                inline = part.get("inlineData") or part.get("inline_data")
+                if inline and inline.get("data"):
+                    try:
+                        raw = base64.b64decode(inline["data"])
+                        img = Image.open(io.BytesIO(raw)).convert("RGBA")
+                        transparent = remove_solid_white_background(img)
+                        out_buf = io.BytesIO()
+                        transparent.save(out_buf, format="PNG", optimize=True)
+                        return out_buf.getvalue(), active_model
+                    except Exception as exc:
+                        logger.warning("Gagal memproses PNG dari %s: %s", active_model, exc)
+        return None
+
     def _complete_json(
         self, system_prompt: str, user_prompt: str, context: dict[str, Any]
     ) -> str:
+        prefer_illus = bool(context.get("prefer_illustration_model"))
+        active_candidates = (
+            self.illustration_models if prefer_illus else self.candidate_models
+        )
+        temperature = 0.45 if prefer_illus else 0.7
+        thinking_budget = 1024 if prefer_illus else 0
+        req_timeout = max(self.timeout, 90) if prefer_illus else self.timeout
+
         # 1. Prioritas: gunakan SDK resmi `google-genai` bila terpasang
         try:
             from google import genai  # type: ignore
@@ -75,7 +177,7 @@ class GeminiProvider(LLMProvider):
 
             client = genai.Client(api_key=self.api_key)
             sdk_last_exc: Exception | None = None
-            for active_model in self.candidate_models:
+            for active_model in active_candidates:
                 for retry in range(2):
                     try:
                         response = client.models.generate_content(
@@ -84,6 +186,7 @@ class GeminiProvider(LLMProvider):
                             config=types.GenerateContentConfig(
                                 system_instruction=system_prompt,
                                 response_mime_type="application/json",
+                                temperature=temperature,
                             ),
                         )
                         self.model_name = active_model
@@ -127,15 +230,15 @@ class GeminiProvider(LLMProvider):
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
             "generationConfig": {
                 "responseMimeType": "application/json",
-                "temperature": 0.7,
-                "thinkingConfig": {"thinkingBudget": 0},
+                "temperature": temperature,
+                "thinkingConfig": {"thinkingBudget": thinking_budget},
             },
         }
 
         last_error_msg: str | None = None
         last_exc: Exception | None = None
 
-        for idx, active_model in enumerate(self.candidate_models):
+        for idx, active_model in enumerate(active_candidates):
             url = f"{self.API_BASE}/{active_model}:generateContent"
             use_thinking_config = True
             max_retries = 2 if idx == 0 else 1
@@ -145,9 +248,9 @@ class GeminiProvider(LLMProvider):
                     **base_payload,
                     "generationConfig": {
                         "responseMimeType": "application/json",
-                        "temperature": 0.7,
+                        "temperature": temperature,
                         **(
-                            {"thinkingConfig": {"thinkingBudget": 0}}
+                            {"thinkingConfig": {"thinkingBudget": thinking_budget}}
                             if use_thinking_config
                             else {}
                         ),
@@ -155,7 +258,7 @@ class GeminiProvider(LLMProvider):
                 }
                 try:
                     resp = requests.post(
-                        url, headers=headers, json=payload, timeout=self.timeout
+                        url, headers=headers, json=payload, timeout=req_timeout
                     )
                 except requests.RequestException as exc:
                     last_exc = exc
@@ -184,10 +287,10 @@ class GeminiProvider(LLMProvider):
                                 **base_payload,
                                 "generationConfig": {
                                     "responseMimeType": "application/json",
-                                    "temperature": 0.7,
+                                    "temperature": temperature,
                                 },
                             },
-                            timeout=self.timeout,
+                            timeout=req_timeout,
                         )
                     except requests.RequestException as exc:
                         last_exc = exc

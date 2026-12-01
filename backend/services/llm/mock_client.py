@@ -257,5 +257,38 @@ class MockLLMProvider(LLMProvider):
             self._record_usage(est_in, max(1, len(out.split())))
             return out
 
+        if task == "generate_cartoon_svg":
+            svg = (
+                "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'>"
+                "<defs>"
+                "<radialGradient id='mockBody' cx='40%' cy='35%' r='65%'>"
+                "<stop offset='0%' stop-color='#FF9E64'/>"
+                "<stop offset='65%' stop-color='#F25F4C'/>"
+                "<stop offset='100%' stop-color='#C9382B'/>"
+                "</radialGradient>"
+                "<linearGradient id='mockLeaf' x1='0%' y1='0%' x2='100%' y2='100%'>"
+                "<stop offset='0%' stop-color='#7AE582'/>"
+                "<stop offset='100%' stop-color='#25A18E'/>"
+                "</linearGradient>"
+                "</defs>"
+                "<ellipse cx='128' cy='224' rx='66' ry='14' fill='#2B1B17' opacity='0.18'/>"
+                "<path d='M124 54 C118 28 152 18 168 38 C154 54 136 60 124 54 Z' fill='url(#mockLeaf)' stroke='#2B1B17' stroke-width='5' stroke-linejoin='round'/>"
+                "<path d='M128 56 C70 56 44 104 48 152 C52 198 86 218 128 218 C170 218 204 198 208 152 C212 104 186 56 128 56 Z' fill='url(#mockBody)' stroke='#2B1B17' stroke-width='5.5' stroke-linejoin='round'/>"
+                "<path d='M78 96 C88 76 112 72 126 74' fill='none' stroke='#FFFFFF' stroke-width='8' stroke-linecap='round' opacity='0.65'/>"
+                "<circle cx='98' cy='132' r='20' fill='#FFFFFF' stroke='#2B1B17' stroke-width='4.5'/>"
+                "<circle cx='158' cy='132' r='20' fill='#FFFFFF' stroke='#2B1B17' stroke-width='4.5'/>"
+                "<circle cx='103' cy='134' r='10' fill='#2B1B17'/>"
+                "<circle cx='153' cy='134' r='10' fill='#2B1B17'/>"
+                "<circle cx='99' cy='128' r='4' fill='#FFFFFF'/>"
+                "<circle cx='149' cy='128' r='4' fill='#FFFFFF'/>"
+                "<ellipse cx='74' cy='158' rx='11' ry='6' fill='#FF758F' opacity='0.65'/>"
+                "<ellipse cx='182' cy='158' rx='11' ry='6' fill='#FF758F' opacity='0.65'/>"
+                "<path d='M110 166 Q128 184 146 166' fill='none' stroke='#2B1B17' stroke-width='5' stroke-linecap='round'/>"
+                "</svg>"
+            )
+            out = json.dumps({"svg": svg}, ensure_ascii=False)
+            self._record_usage(est_in, max(1, len(out.split())))
+            return out
+
         self._record_usage(est_in, 1)
         return "{}"

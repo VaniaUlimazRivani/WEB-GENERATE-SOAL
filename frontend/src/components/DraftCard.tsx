@@ -100,6 +100,7 @@ export function DraftCard({
     (draft.varian_jawaban || []).join("\n")
   );
   const [savingLocal, setSavingLocal] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
 
   const isWorking = busy || savingLocal;
   const canApprove = Boolean(draft.validasi?.bisa_disetujui);
@@ -112,12 +113,14 @@ export function DraftCard({
     setPetunjuk(draft.petunjuk);
     setPenjelasan(draft.penjelasan);
     setVarianText((draft.varian_jawaban || []).join("\n"));
+    setEditError(null);
     setEditing(true);
     setEditingRebus(false);
   }
 
   async function handleSaveInline(e: React.FormEvent) {
     e.preventDefault();
+    setEditError(null);
     setSavingLocal(true);
     try {
       const variants = varianText
@@ -132,6 +135,10 @@ export function DraftCard({
         varian_jawaban: variants,
       });
       setEditing(false);
+    } catch (err) {
+      setEditError(
+        err instanceof Error ? err.message : "Gagal menyimpan perubahan soal."
+      );
     } finally {
       setSavingLocal(false);
     }
@@ -267,19 +274,16 @@ export function DraftCard({
         </div>
       </div>
 
-      {/* Penjelasan ketentuan skor kesulitan (toggle) */}
+      {/* Penjelasan ketentuan skor seragam per level (toggle) */}
       {showScoreInfo && (
         <div className="px-5 py-2.5 bg-studio-banner/80 border-b border-[#DCE6CF] text-xs text-[#345541] flex flex-wrap items-center justify-between gap-2">
           <div>
-            <strong>Rumus Skor Kesulitan:</strong>{" "}
-            <code>
-              (jumlah sel − 2) × 3 + huruf dicoret + huruf ditambah + (ikon
-              ambigu × 2) + (jika &gt;3 kata: +2)
-            </code>
-            . Di setiap bab, 4 skor terendah = <strong>Mudah</strong>, 4 skor
-            tengah = <strong>Sedang</strong>, 2 skor tertinggi ={" "}
-            <strong>Sulit</strong>. Bobot bisa diubah di menu{" "}
-            <em>3. Pengaturan &amp; Ikon</em>.
+            <strong>Skor Seragam per Level:</strong>{" "}
+            <strong>Mudah = 5</strong> · <strong>Sedang = 7</strong> ·{" "}
+            <strong>Sulit = 10</strong>. Untuk 1 bab berisi 10 soal (4 Mudah + 4
+            Sedang + 2 Sulit):{" "}
+            <code>(4×5) + (4×7) + (2×10) = 68 poin/bab</code>. Nilai skor tiap
+            level bisa diubah di menu <em>3. Pengaturan &amp; Ikon</em>.
           </div>
           <button
             type="button"
@@ -330,6 +334,14 @@ export function DraftCard({
                 className="space-y-3 rounded-xl border border-brand-navy/25 bg-slate-50 p-4"
                 aria-label={`Edit draf soal nomor ${draft.urutan}`}
               >
+                {editError && (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-900"
+                  >
+                    {editError}
+                  </div>
+                )}
                 <div>
                   <label
                     htmlFor={`edit-jawaban-${draft.id}`}

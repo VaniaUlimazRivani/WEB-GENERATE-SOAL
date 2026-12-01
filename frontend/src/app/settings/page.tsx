@@ -112,11 +112,16 @@ export default function SettingsPage() {
     try {
       const res = await updateSettings({
         bobot_skor: settings.bobot_skor,
+        skor_per_level: settings.skor_per_level || {
+          Mudah: 5,
+          Sedang: 7,
+          Sulit: 10,
+        },
         mode_netral: settings.mode_netral,
         kesulitan_diizinkan: settings.kesulitan_diizinkan,
       });
       setSettings(res.settings);
-      showFeedback("success", "Bobot skor kesulitan dan mode netral berhasil disimpan.");
+      showFeedback("success", "Skor per level, bobot kesulitan, dan mode netral berhasil disimpan.");
     } catch (err) {
       showFeedback(
         "error",
@@ -193,6 +198,16 @@ export default function SettingsPage() {
       setSaving(false);
     }
   }
+
+  const handleIconSaved = useCallback((saved: IconItem) => {
+    setIcons((prev) => {
+      const exists = prev.some((ic) => ic.id === saved.id);
+      if (exists) {
+        return prev.map((ic) => (ic.id === saved.id ? saved : ic));
+      }
+      return [...prev, saved];
+    });
+  }, []);
 
   const tabs: { id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: "ikon", label: `Katalog Ikon (${icons.length})`, icon: Sparkles },
@@ -280,6 +295,7 @@ export default function SettingsPage() {
                 <IconCatalogManager
                   icons={icons}
                   onChanged={loadAll}
+                  onIconSaved={handleIconSaved}
                   onFeedback={showFeedback}
                 />
               </div>
@@ -316,6 +332,73 @@ export default function SettingsPage() {
                     }
                     className="h-5 w-5 rounded border-slate-300 text-brand-navy mt-1"
                   />
+                </div>
+
+                {/* Skor Seragam per Level (10 soal per bab) */}
+                <div className="rounded-xl border border-[#DCE6CF] bg-studio-banner/60 p-4 space-y-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-brand-ink">
+                      Skor Seragam per Level (10 Soal per Bab)
+                    </h3>
+                    <p className="text-xs text-studio-muted mt-0.5">
+                      Setiap soal di level yang sama mendapat skor merata.
+                      Komposisi baku 1 bab: 4 Mudah + 4 Sedang + 2 Sulit.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-3 gap-3">
+                    {(["Mudah", "Sedang", "Sulit"] as const).map((lvl) => {
+                      const currentScores = settings.skor_per_level || {
+                        Mudah: 5,
+                        Sedang: 7,
+                        Sulit: 10,
+                      };
+                      return (
+                        <div key={lvl}>
+                          <label
+                            htmlFor={`skor-level-${lvl}`}
+                            className="block text-xs font-semibold text-brand-ink mb-1"
+                          >
+                            Skor {lvl}
+                          </label>
+                          <input
+                            id={`skor-level-${lvl}`}
+                            type="number"
+                            min={1}
+                            max={100}
+                            value={currentScores[lvl] ?? (lvl === "Mudah" ? 5 : lvl === "Sedang" ? 7 : 10)}
+                            onChange={(e) =>
+                              setSettings({
+                                ...settings,
+                                skor_per_level: {
+                                  ...currentScores,
+                                  [lvl]: Math.max(1, Number(e.target.value) || 1),
+                                },
+                              })
+                            }
+                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {(() => {
+                    const sc = settings.skor_per_level || {
+                      Mudah: 5,
+                      Sedang: 7,
+                      Sulit: 10,
+                    };
+                    const m = sc.Mudah ?? 5;
+                    const s = sc.Sedang ?? 7;
+                    const h = sc.Sulit ?? 10;
+                    const perBab = 4 * m + 4 * s + 2 * h;
+                    return (
+                      <p className="text-xs font-semibold text-[#24694F]">
+                        Perhitungan 1 Bab (10 soal): (4 × {m}) + (4 × {s}) + (2 ×{" "}
+                        {h}) = <strong>{perBab} poin/bab</strong> (1 Volume 2 bab
+                        = <strong>{perBab * 2} poin</strong>)
+                      </p>
+                    );
+                  })()}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

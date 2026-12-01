@@ -1154,6 +1154,42 @@ SEED_ICONS: list[dict] = [
         "deskripsi_netral_en": "a five-petaled red plant shape with a small center",
         "tag": ["alam", "populer"],
     },
+    {
+        "kode_hex": "2795",
+        "nama_id": "tambah",
+        "sinonim": ["plus"],
+        "nama_en": "plus",
+        "deskripsi_netral": "simbol dua batang tegak lurus bersilang simetris di bagian tengah",
+        "deskripsi_netral_en": "a bold symmetrical cross formed by two perpendicular bars",
+        "tag": ["simbol", "populer"],
+    },
+    {
+        "kode_hex": "1f990",
+        "nama_id": "udang",
+        "sinonim": ["ebi"],
+        "nama_en": "shrimp",
+        "deskripsi_netral": "hewan air melengkung berwarna oranye kemerahan berantena panjang",
+        "deskripsi_netral_en": "a curved reddish-orange sea creature with long antennae",
+        "tag": ["hewan", "makanan", "populer"],
+    },
+    {
+        "kode_hex": "1f6c1",
+        "nama_id": "mandi",
+        "sinonim": ["bak"],
+        "nama_en": "bath",
+        "deskripsi_netral": "wadah putih melengkung dengan pancuran logam di salah satu ujungnya",
+        "deskripsi_netral_en": "a white curved basin with a metal shower fixture at one end",
+        "tag": ["benda", "populer"],
+    },
+    {
+        "kode_hex": "1f4cc",
+        "nama_id": "paku",
+        "sinonim": ["tancap"],
+        "nama_en": "pin",
+        "deskripsi_netral": "benda berkepala bulat merah dengan jarum logam runcing mengarah ke bawah",
+        "deskripsi_netral_en": "a red-headed fastener with a sharp grey metal needle pointing down",
+        "tag": ["benda", "alat", "populer"],
+    },
 ]
 
 # Ikon yang secara visual mudah ditafsirkan lebih dari satu kata (hanya boleh di kesulitan Sulit)

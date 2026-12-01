@@ -15,6 +15,8 @@ backend/data/
 data/
 *.db
 *.sqlite3
+assets/twemoji_cache/ai_*
+assets/twemoji_cache/custom_*
 
 # Frontend Next.js
 frontend/node_modules/

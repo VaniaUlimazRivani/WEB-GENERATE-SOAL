@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
+
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import jwt_required
+from sqlalchemy.orm.attributes import flag_modified
 
 from backend.extensions import db
 from backend.models import Setting
@@ -26,11 +29,13 @@ def update_settings():
         return jsonify({"error": "Body JSON pengaturan tidak valid."}), 400
 
     for kunci, nilai in data.items():
+        clean_val = deepcopy(nilai)
         row = db.session.get(Setting, str(kunci))
         if row:
-            row.nilai = nilai
+            row.nilai = clean_val
+            flag_modified(row, "nilai")
         else:
-            db.session.add(Setting(kunci=str(kunci), nilai=nilai))
+            db.session.add(Setting(kunci=str(kunci), nilai=clean_val))
 
     db.session.commit()
     return jsonify({"settings": get_runtime_settings()}), 200

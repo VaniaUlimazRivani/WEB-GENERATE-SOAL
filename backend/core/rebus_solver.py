@@ -114,6 +114,72 @@ def _build_icon_result_index(
     return plain_index, crossed_index
 
 
+def _find_swap_options(
+    seg: str,
+    active_entries: list[tuple[dict[str, Any], str, str, float]],
+    *,
+    limit: int = 3,
+) -> list[dict[str, Any]]:
+    """Cari opsi sel ikon berganti huruf langsung (gaya ❌LAMA = BARU) yang menghasilkan `seg`.
+
+    Contoh: kata='BUKU', seg='HUKU' -> coret='B', ganti='H' (❌B = H).
+    Syarat: minimal 2 huruf tetap cocok dengan kata ikon, 1-3 huruf diganti 1-3 huruf,
+    dan potongan `coret` adalah kemunculan pertama pada `kata`.
+    """
+    seg_len = len(seg)
+    if seg_len < 3:
+        return []
+
+    found: list[dict[str, Any]] = []
+    for icon, kata, entry_lang, base_pen in active_entries:
+        k_len = len(kata)
+        if kata == seg or abs(k_len - seg_len) > 2:
+            continue
+
+        # Panjang awalan bersama
+        p = 0
+        min_len = min(k_len, seg_len)
+        while p < min_len and kata[p] == seg[p]:
+            p += 1
+
+        # Panjang akhiran bersama (tidak boleh tumpang tindih dengan awalan)
+        s = 0
+        while s < (min_len - p) and kata[k_len - 1 - s] == seg[seg_len - 1 - s]:
+            s += 1
+
+        kept = p + s
+        if kept < 2:
+            continue
+
+        old_part = kata[p : k_len - s]
+        new_part = seg[p : seg_len - s]
+        if not (1 <= len(old_part) <= 3 and 1 <= len(new_part) <= 3):
+            continue
+        if old_part == new_part:
+            continue
+        if kata.find(old_part) != p:
+            continue
+
+        # Lebih sukai penggantian pendek (1-2 huruf) & mempertahankan banyak huruf asli
+        pen = base_pen + 0.35 * len(old_part) + 0.35 * len(new_part) - 0.15 * kept
+        found.append(
+            {
+                "tipe": "ikon",
+                "kode_hex": str(icon.get("kode_hex", "")).strip().lower(),
+                "kata": kata,
+                "coret": old_part,
+                "ganti": new_part,
+                "gaya_balon": "ganti",
+                "ikon_id": icon.get("id"),
+                "bahasa_ikon": entry_lang,
+                "_pen": pen,
+            }
+        )
+
+    found.sort(key=lambda c: (c["_pen"], c["kata"], c["kode_hex"]))
+    return found[:limit]
+
+
 def solve_rebus(
     jawaban: str,
     icons: list[dict[str, Any]],
@@ -122,18 +188,22 @@ def solve_rebus(
     allow_ambiguous: bool = False,
     language: str = "id",
     excluded_hexes: set[str] | None = None,
+    style_mode: str = "classic",
 ) -> list[dict[str, Any]]:
-    """Susun kandidat rebus 3-4 sel deterministik sesuai aturan merah di latar krem.
+    """Susun kandidat rebus 3-4 sel deterministik sesuai aturan merah/warna objek di latar krem.
 
-    Semua kandidat:
-    - Memiliki 3 atau 4 sel.
-    - Memiliki minimal 1 sel ikon bercoret yang diikuti sel huruf (1-3 huruf).
-    - Tidak memakai ikon (`kode_hex`) yang sama dua kali (dan menghindari `excluded_hexes`).
-    - Gabungan hasil semua sel sama persis dengan jawaban (tanpa spasi/tanda hubung).
+    `style_mode`:
+    - `'classic'`: ikon polos/bercoret + sel huruf (gaya 2x2 klasik)
+    - `'challenging'`: gaya menantang Tebak Gambar (balon posisi `_ _ ❌` & ganti langsung `❌LAMA = BARU`,
+      mengutamakan 3 ikon penuh tanpa sel teks besar)
+    - `'mixed'`: mengizinkan keduanya
     """
     target = normalize_for_comparison(jawaban)
     if not target or len(target) < 4 or not icons:
         return []
+
+    mode = (style_mode or "classic").strip().lower()
+    use_challenging = mode in ("challenging", "mixed")
 
     icons_by_hex = {
         str(ic.get("kode_hex", "")).strip().lower(): ic
@@ -156,6 +226,26 @@ def solve_rebus(
         excluded_hexes=excluded_hexes,
     )
 
+    # Siapkan daftar entri aktif untuk pencocokan ganti huruf langsung (❌LAMA = BARU)
+    active_entries: list[tuple[dict[str, Any], str, str, float]] = []
+    if use_challenging:
+        lang_mode = (language or "id").strip().lower()
+        langs_to_index = ("id", "en") if lang_mode == "mix" else (lang_mode,)
+        blocked = {h.strip().lower() for h in (excluded_hexes or set()) if h}
+        for ic in icons:
+            is_ambig = bool(ic.get("ambigu"))
+            if is_ambig and not allow_ambiguous:
+                continue
+            hx = str(ic.get("kode_hex", "")).strip().lower()
+            if not hx or hx in blocked:
+                continue
+            tags = {str(t).lower() for t in (ic.get("tag") or [])}
+            bpen = (0.0 if "populer" in tags else 0.5) + (2.5 if is_ambig else 0.0)
+            for elang in langs_to_index:
+                kata = _icon_primary_word(ic, language=elang)
+                if kata and len(kata) >= 3:
+                    active_entries.append((ic, kata, elang, bpen))
+
     n = len(target)
     solutions: list[dict[str, Any]] = []
     seen_sigs: set[tuple[Any, ...]] = set()
@@ -169,7 +259,7 @@ def solve_rebus(
     for pos in range(n):
         at_word_start = pos in word_boundaries
 
-        # A. 1 sel: Ikon polos
+        # A. 1 sel: Ikon polos, Ikon bercoret, dan (mode menantang) Ikon ganti langsung ❌LAMA=BARU
         for end in range(pos + 2, min(n, pos + 12) + 1):
             seg = target[pos:end]
             boundary_pen = 0.0 if (at_word_start and end in word_boundaries) else 1.4
@@ -177,15 +267,28 @@ def solve_rebus(
                 for opt in plain_index[seg]:
                     transitions[pos].append((end, [opt], opt["_pen"] + boundary_pen))
 
-            # B. 1 sel: Ikon bercoret (tanpa langsung diikuti huruf di transisi ini;
-            # bisa diikuti huruf pada transisi berikutnya!)
+            # A2. 1 sel menantang: Ikon ganti huruf langsung (❌LAMA = BARU)
+            if use_challenging and len(seg) >= 3:
+                swap_opts = _find_swap_options(seg, active_entries, limit=3)
+                for sopt in swap_opts:
+                    bonus = -1.2 if mode == "challenging" else -0.4
+                    transitions[pos].append(
+                        (end, [sopt], sopt["_pen"] + boundary_pen + bonus)
+                    )
+
+            # B. 1 sel: Ikon bercoret (pada mode challenging memakai gaya balon posisi `_ _ ❌`)
             if seg in crossed_index:
                 for opt in crossed_index[seg]:
-                    # 1-sel ikon bercoret sendiri
-                    transitions[pos].append(
-                        (end, [opt], opt["_pen"] + boundary_pen + 0.5)
-                    )
-                    # C. 2 sel gabungan utama: Ikon bercoret + Sel huruf (1-3 huruf)
+                    if mode == "challenging":
+                        pos_opt = {**opt, "gaya_balon": "posisi"}
+                        transitions[pos].append(
+                            (end, [pos_opt], opt["_pen"] + boundary_pen - 0.6)
+                        )
+                    else:
+                        transitions[pos].append(
+                            (end, [opt], opt["_pen"] + boundary_pen + 0.5)
+                        )
+                    # C. 2 sel gabungan klasik: Ikon bercoret + Sel huruf (1-3 huruf)
                     for add_len in (1, 2, 3):
                         end2 = end + add_len
                         if end2 > n:
@@ -204,15 +307,17 @@ def solve_rebus(
                             "teks": teks,
                             "_pen": 0.4 + 0.25 * add_len,
                         }
+                        extra_pen = 1.6 if mode == "challenging" else -0.8
                         transitions[pos].append(
                             (
                                 end2,
                                 [opt, huruf_cell],
-                                opt["_pen"] + huruf_cell["_pen"] + b2_pen - 0.8,
+                                opt["_pen"] + huruf_cell["_pen"] + b2_pen + extra_pen,
                             )
                         )
 
-        # D. 1 sel: Sel huruf murni (1-3 huruf)
+        # D. 1 sel: Sel huruf murni (1-3 huruf) — diberi penalti tinggi pada mode challenging
+        letter_extra = 2.2 if mode == "challenging" else 0.0
         for add_len in (1, 2, 3):
             end = pos + add_len
             if end > n:
@@ -223,18 +328,18 @@ def solve_rebus(
                 (
                     end,
                     [{"tipe": "huruf", "teks": teks, "_pen": 1.2 + 0.3 * add_len}],
-                    1.2 + 0.3 * add_len + b_pen,
+                    1.2 + 0.3 * add_len + b_pen + letter_extra,
                 )
             )
 
     is_mix = (language or "id").strip().lower() == "mix"
     # Sortir transisi tiap posisi agar cabang terbaik dijelajahi lebih dulu
-    trans_limit = 36 if is_mix else 24
+    trans_limit = 40 if (is_mix or use_challenging) else 24
     for pos in range(n):
         transitions[pos].sort(key=lambda t: t[2])
         transitions[pos] = transitions[pos][:trans_limit]
 
-    max_explored = 7000 if is_mix else 4000
+    max_explored = 8000 if (is_mix or use_challenging) else 4000
     explored = 0
 
     def _dfs(
@@ -277,6 +382,10 @@ def solve_rebus(
                         "coret": c["coret"],
                         "ikon_id": c.get("ikon_id"),
                     }
+                    if c.get("ganti"):
+                        cell_obj["ganti"] = c["ganti"]
+                    if c.get("gaya_balon"):
+                        cell_obj["gaya_balon"] = c["gaya_balon"]
                     if is_mix and c.get("bahasa_ikon"):
                         cell_obj["bahasa_ikon"] = c["bahasa_ikon"]
                     clean_cells.append(cell_obj)
@@ -299,6 +408,8 @@ def solve_rebus(
                     c["tipe"],
                     c.get("kode_hex"),
                     c.get("coret"),
+                    c.get("ganti"),
+                    c.get("gaya_balon"),
                     c.get("teks"),
                 )
                 for c in clean_cells
@@ -314,12 +425,17 @@ def solve_rebus(
                 icons_by_hex=icons_by_hex,
                 weights=weights,
             )
-            # Sedikit preferensi 3 sel dibanding 4 sel bila sama bagusnya
+            # Sedikit preferensi 3 sel dibanding 4 sel, dan pada mode challenging utamakan >=3 ikon penuh
             cell_count_pen = 0.0 if len(clean_cells) == 3 else 0.4
+            challenging_bonus = (
+                -1.8
+                if (mode == "challenging" and icon_count >= 3 and icon_count == len(clean_cells))
+                else 0.0
+            )
             solutions.append(
                 {
                     "rebus": clean_cells,
-                    "penalti": round(total_pen + cell_count_pen, 4),
+                    "penalti": round(total_pen + cell_count_pen + challenging_bonus, 4),
                     "kesulitan_skor": diff_score,
                 }
             )

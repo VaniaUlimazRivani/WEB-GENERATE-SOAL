@@ -144,6 +144,7 @@ describe("GenerateForm (Layar 1 Atur Ketentuan)", () => {
       bahasa: "id",
       komposisi: { Mudah: 8, Sedang: 8, Sulit: 4 },
       gaya_warna_ikon: "natural",
+      gaya_soal: "mixed",
     });
   });
 

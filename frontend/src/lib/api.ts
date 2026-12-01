@@ -25,6 +25,7 @@ export class ApiError extends Error {
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
+    cache: "no-store",
     credentials: "same-origin",
     headers: {
       Accept: "application/json",
@@ -93,6 +94,7 @@ export function createGenerationJob(payload: {
   bahasa: string;
   komposisi?: Record<string, number>;
   gaya_warna_ikon?: "natural" | "red_monochrome" | string;
+  gaya_soal?: "mixed" | "challenging" | "classic" | string;
 }) {
   return requestJson<{ job: GenerationJob; ringkasan: JobSummary }>(
     "/api/backend/generate",
@@ -291,19 +293,57 @@ export function fetchIcons(query?: string) {
   );
 }
 
-export function generateIconSuggestion(query: string) {
+export interface GeneratedIconArtwork {
+  format: "svg" | "png";
+  svg_content: string | null;
+  png_base64: string | null;
+  model?: string;
+  source?: string;
+}
+
+export function generateIconSuggestion(
+  query: string,
+  options?: {
+    mode?: "ai_cartoon" | "twemoji";
+    style_note?: string;
+    artwork_only?: boolean;
+    existing_meta?: Partial<Omit<IconItem, "id">>;
+  }
+) {
   return requestJson<{
+    mode: "ai_cartoon" | "twemoji";
     suggestion: Omit<IconItem, "id">;
+    artwork: GeneratedIconArtwork | null;
     svg_cached: boolean;
     already_exists: boolean;
   }>("/api/backend/icons/generate", {
     method: "POST",
-    body: JSON.stringify({ query }),
+    body: JSON.stringify({
+      query,
+      mode: options?.mode || "ai_cartoon",
+      style_note: options?.style_note || "",
+      artwork_only: Boolean(options?.artwork_only),
+      ...(options?.existing_meta || {}),
+    }),
+  });
+}
+
+export function illustrateExistingIcon(iconId: number, styleNote?: string) {
+  return requestJson<{
+    icon: IconItem;
+    artwork: { format?: string; model?: string; source?: string };
+  }>(`/api/backend/icons/${iconId}/illustrate`, {
+    method: "POST",
+    body: JSON.stringify({ style_note: styleNote || "" }),
   });
 }
 
 export function createIcon(
-  payload: Omit<IconItem, "id"> & { svg_content?: string }
+  payload: Omit<IconItem, "id"> & {
+    svg_content?: string;
+    png_base64?: string;
+    strip_white_bg?: boolean;
+  }
 ) {
   return requestJson<IconItem>("/api/backend/icons", {
     method: "POST",
@@ -311,7 +351,14 @@ export function createIcon(
   });
 }
 
-export function updateIcon(iconId: number, payload: Partial<Omit<IconItem, "id">>) {
+export function updateIcon(
+  iconId: number,
+  payload: Partial<Omit<IconItem, "id">> & {
+    svg_content?: string;
+    png_base64?: string;
+    strip_white_bg?: boolean;
+  }
+) {
   return requestJson<IconItem>(`/api/backend/icons/${iconId}`, {
     method: "PATCH",
     body: JSON.stringify(payload),

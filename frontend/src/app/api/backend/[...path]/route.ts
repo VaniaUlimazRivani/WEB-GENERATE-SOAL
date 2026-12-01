@@ -51,6 +51,11 @@ async function proxyRequest(
     if (disposition) {
       responseHeaders.set("Content-Disposition", disposition);
     }
+    responseHeaders.set(
+      "Cache-Control",
+      "no-store, no-cache, must-revalidate, proxy-revalidate"
+    );
+    responseHeaders.set("Pragma", "no-cache");
 
     const resBuffer = await backendRes.arrayBuffer();
     return new NextResponse(resBuffer, {

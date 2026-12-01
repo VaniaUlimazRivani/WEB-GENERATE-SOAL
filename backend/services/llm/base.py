@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import re
+import xml.etree.ElementTree as ET
 from abc import ABC, abstractmethod
 from typing import Any
 
@@ -102,7 +104,120 @@ ICON_SUGGESTION_SCHEMA: dict[str, Any] = {
     "additionalProperties": True,
 }
 
+CARTOON_ICON_SVG_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["svg"],
+    "properties": {
+        "svg": {"type": "string", "minLength": 40},
+    },
+    "additionalProperties": True,
+}
+
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
+_SVG_BLOCK_RE = re.compile(r"<svg\b[^>]*>.*?</svg>", re.DOTALL | re.IGNORECASE)
+_DISALLOWED_SVG_TAGS = {
+    "script",
+    "foreignobject",
+    "iframe",
+    "object",
+    "embed",
+    "text",
+    "tspan",
+    "image",
+    "audio",
+    "video",
+}
+
+
+def _strip_ns(tag: str) -> str:
+    if "}" in tag:
+        return tag.split("}", 1)[1].lower()
+    return tag.lower()
+
+
+def _is_full_canvas_bg_rect(elem: ET.Element, vb_w: float, vb_h: float) -> bool:
+    if _strip_ns(elem.tag) != "rect":
+        return False
+    w_raw = (elem.get("width") or "").strip().lower()
+    h_raw = (elem.get("height") or "").strip().lower()
+    if w_raw in ("100%", "100vw") and h_raw in ("100%", "100vh"):
+        return True
+    try:
+        x = float((elem.get("x") or "0").replace("px", ""))
+        y = float((elem.get("y") or "0").replace("px", ""))
+        w = float(w_raw.replace("px", "")) if w_raw else 0.0
+        h = float(h_raw.replace("px", "")) if h_raw else 0.0
+    except ValueError:
+        return False
+    return x <= 4 and y <= 4 and w >= vb_w * 0.92 and h >= vb_h * 0.92
+
+
+def sanitize_cartoon_svg(raw_svg: str) -> str:
+    """Validasi dan bersihkan SVG kartun AI agar aman, transparan, dan bebas teks."""
+    text = (raw_svg or "").strip()
+    m = _SVG_BLOCK_RE.search(text)
+    if m:
+        text = m.group(0)
+    if "<svg" not in text.lower():
+        raise LLMValidationError("Output ilustrasi SVG tidak mengandung elemen <svg> valid.")
+
+    ET.register_namespace("", "http://www.w3.org/2000/svg")
+    try:
+        root = ET.fromstring(text.encode("utf-8"))
+    except ET.ParseError as exc:
+        raise LLMValidationError(f"XML SVG tidak valid: {exc}") from exc
+
+    if _strip_ns(root.tag) != "svg":
+        raise LLMValidationError("Elemen akar ilustrasi harus <svg>.")
+
+    vb = (root.get("viewBox") or "").strip()
+    vb_w, vb_h = 256.0, 256.0
+    if vb:
+        parts = vb.replace(",", " ").split()
+        if len(parts) == 4:
+            try:
+                vb_w = float(parts[2])
+                vb_h = float(parts[3])
+            except ValueError:
+                vb_w, vb_h = 256.0, 256.0
+    else:
+        root.set("viewBox", "0 0 256 256")
+
+    # Hapus elemen berbahaya / teks serta atribut event handler
+    def _clean_node(parent: ET.Element, is_root: bool = False) -> None:
+        to_remove: list[ET.Element] = []
+        for child in list(parent):
+            local = _strip_ns(child.tag)
+            if local in _DISALLOWED_SVG_TAGS:
+                to_remove.append(child)
+                continue
+            if is_root and _is_full_canvas_bg_rect(child, vb_w, vb_h):
+                to_remove.append(child)
+                continue
+            # Bersihkan atribut berbahaya
+            for attr_name in list(child.attrib.keys()):
+                low_attr = attr_name.lower()
+                val = str(child.attrib.get(attr_name, "")).strip().lower()
+                if low_attr.startswith("on") or "javascript:" in val:
+                    del child.attrib[attr_name]
+                elif low_attr.endswith("href") and not val.startswith("#"):
+                    del child.attrib[attr_name]
+            _clean_node(child, is_root=False)
+        for dead in to_remove:
+            parent.remove(dead)
+
+    for attr_name in list(root.attrib.keys()):
+        if attr_name.lower().startswith("on"):
+            del root.attrib[attr_name]
+    _clean_node(root, is_root=True)
+
+    # Pastikan punya bentuk visual nyata
+    visual_tags = {"path", "circle", "ellipse", "rect", "polygon", "polyline", "line"}
+    has_shape = any(_strip_ns(el.tag) in visual_tags for el in root.iter())
+    if not has_shape:
+        raise LLMValidationError("SVG ilustrasi tidak memiliki bentuk vektor yang bisa digambar.")
+
+    return ET.tostring(root, encoding="unicode")
 
 
 class LLMError(RuntimeError):
@@ -586,4 +701,91 @@ class LLMProvider(ABC):
                 for t in (data.get("tag") or [])
                 if str(t).strip()
             ],
+        }
+
+    def _generate_raster_cartoon_png(
+        self,
+        *,
+        subject: str,
+        style_note: str = "",
+    ) -> tuple[bytes, str] | None:
+        """Hook opsional untuk provider yang mendukung image-generation raster native."""
+        return None
+
+    def generate_cartoon_illustration(
+        self,
+        *,
+        query: str,
+        nama_id: str = "",
+        nama_en: str = "",
+        style_note: str = "",
+    ) -> dict[str, Any]:
+        """Minta AI menggambar ilustrasi kartun animasi 2D sendiri (PNG native atau SVG vektor berlapis)."""
+        clean_q = (query or "").strip()
+        label_id = (nama_id or clean_q).strip()
+        label_en = (nama_en or "").strip()
+        style = (style_note or "").strip()
+
+        subject = clean_q or label_id
+        if label_id and label_id.lower() not in subject.lower():
+            subject = f"{label_id} ({subject})"
+        if label_en and label_en.lower() not in subject.lower():
+            subject = f"{subject} / {label_en}"
+
+        # 1. Coba native raster image-gen bila aktif & tersedia kuota
+        raster = self._generate_raster_cartoon_png(subject=subject, style_note=style)
+        if raster is not None:
+            png_bytes, img_model = raster
+            return {
+                "format": "png",
+                "svg_content": None,
+                "png_base64": base64.b64encode(png_bytes).decode("ascii"),
+                "model": img_model,
+                "source": "ai_cartoon_png",
+            }
+
+        # 2. Ilustrasi kartun animasi 2D vektor (SVG berlapis cel-shaded dengan gradient, highlight, outline tebal)
+        system_prompt = (
+            "You are a lead 2D cartoon animation & game-art vector illustrator creating vibrant, charming, "
+            "instantly recognizable illustrations for an Indonesian picture-guessing game (like Tebak Gambar). "
+            'Return ONLY valid JSON: {"svg": "<svg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 256 256\'>...</svg>"}.\n'
+            "MANDATORY ART DIRECTION:\n"
+            "1. Genuine 2D animated cartoon style (clean bold outlines, lively silhouette, expressive proportions) — "
+            "NEVER a flat minimalist icon, wireframe, or crude geometric blocks.\n"
+            "2. Rich vector craft: use 20-45 well-constructed SVG elements (smooth cubic Bezier <path>, <ellipse>, <circle>, <polygon>) "
+            "organized cleanly from back-to-front layers (soft oval ground shadow -> base silhouette -> gradients -> cel-shading -> glossy highlights -> foreground details).\n"
+            "3. Vibrant natural colors with <defs> containing 3-6 <linearGradient> or <radialGradient> fills for smooth cel-shaded volume.\n"
+            "4. Crisp cartoon dark outline (stroke='#2B1B17', stroke-width='4' to '5.5', stroke-linecap='round', stroke-linejoin='round').\n"
+            "5. Glossy specular highlights (semi-transparent white arcs/ovals) and darker cel-shade crescent shadows.\n"
+            "6. For animals, creatures, or cute mascots: include big lively glossy cartoon eyes (white sclera, dark glossy pupil, white catchlight dot) and a cheerful expression. "
+            "For objects, vehicles, or foods: draw accurate, iconic, richly detailed 2D cartoon proportions with appetizing/lively highlights.\n"
+            "7. Transparent background ONLY (do NOT draw any background rectangle or square frame).\n"
+            "8. Center the subject nicely inside coordinates 16..240 of the 256x256 viewBox so thick outlines never clip.\n"
+            "9. STRICTLY NO <text>, <tspan>, letters, numbers, watermarks, <script>, or external URLs."
+        )
+        style_line = f"\n- Arahan gaya tambahan dari editor: {style}" if style else ""
+        user_prompt = (
+            f"Draw a vibrant, detailed, instantly recognizable 2D cartoon animation SVG illustration of: {subject}.{style_line}\n"
+            "Make it look like professional hand-drawn 2D animated game art (Tebak Gambar / children's cartoon), "
+            "NOT a plain emoji or simple icon. Return ONLY valid JSON with the `svg` field."
+        )
+
+        ctx = {
+            "task": "generate_cartoon_svg",
+            "query": clean_q,
+            "nama_id": label_id,
+            "nama_en": label_en,
+            "style_note": style,
+            "prefer_illustration_model": True,
+        }
+        data = self._call_with_schema(
+            system_prompt, user_prompt, CARTOON_ICON_SVG_SCHEMA, ctx
+        )
+        clean_svg = sanitize_cartoon_svg(str(data.get("svg", "")))
+        return {
+            "format": "svg",
+            "svg_content": clean_svg,
+            "png_base64": None,
+            "model": self.model_name,
+            "source": "ai_cartoon_svg",
         }

@@ -12,9 +12,11 @@ from flask import current_app
 
 from backend.core.difficulty import (
     DEFAULT_DIFFICULTY_WEIGHTS,
+    DEFAULT_LEVEL_SCORES,
     assign_difficulties,
     calculate_difficulty_score,
     compute_target_composition,
+    get_level_score,
     sort_by_difficulty_and_order,
 )
 from backend.core.image_renderer import (
@@ -58,6 +60,7 @@ def get_runtime_settings() -> dict[str, Any]:
     rows = {s.kunci: s.nilai for s in Setting.query.all()}
     return {
         "bobot_skor": rows.get("bobot_skor") or dict(DEFAULT_DIFFICULTY_WEIGHTS),
+        "skor_per_level": rows.get("skor_per_level") or dict(DEFAULT_LEVEL_SCORES),
         "warna_pastel": rows.get("warna_pastel") or list(DEFAULT_PASTEL_COLORS),
         "mode_netral": bool(rows.get("mode_netral", True)),
         "gaya_warna_ikon": str(rows.get("gaya_warna_ikon") or DEFAULT_ICON_COLOR_MODE),
@@ -185,6 +188,7 @@ def _prepare_rebus_and_materials(
     icons_by_id: dict[int, dict[str, Any]],
     runtime_settings: dict[str, Any],
     excluded_hexes: set[str] | None = None,
+    style_mode: str = "classic",
 ) -> dict[str, Any]:
     """Susun rebus deterministik, bahan deskripsi netral, bahan penjelasan, dan skor (tanpa panggil LLM)."""
     jawaban_utama = normalize_answer_display(jawaban_raw)
@@ -207,6 +211,7 @@ def _prepare_rebus_and_materials(
         allow_ambiguous=False,
         language=solver_lang,
         excluded_hexes=excluded_hexes,
+        style_mode=style_mode,
     )
     if candidates:
         rebus = candidates[0]["rebus"]
@@ -321,14 +326,16 @@ def revalidate_job_drafts(
         allowed_levels=package.kesulitan_diizinkan,
     )
 
-    # Hitung ulang skor kesulitan tiap draf dan kelompokkan per Bab
+    # Hitung kompleksitas internal untuk pemetaan level awal, lalu tetapkan skor seragam per level
+    skor_per_level = runtime_settings.get("skor_per_level") or dict(DEFAULT_LEVEL_SCORES)
     icons_by_hex = {
         str(ic.get("kode_hex", "")).strip().lower(): ic
         for ic in icons_by_id.values()
     }
     by_bab: dict[int, list[Draft]] = {}
+    complexity_by_id: dict[int, int] = {}
     for d in drafts:
-        d.kesulitan_skor = calculate_difficulty_score(
+        complexity_by_id[d.id] = calculate_difficulty_score(
             d.rebus or [],
             d.jawaban_utama,
             icons_by_id=icons_by_id,
@@ -350,7 +357,7 @@ def revalidate_job_drafts(
                     "id": d.id,
                     "urutan": d.urutan,
                     "kesulitan": d.kesulitan,
-                    "kesulitan_skor": d.kesulitan_skor,
+                    "kesulitan_skor": complexity_by_id.get(d.id, 0),
                     "kesulitan_manual": d.kesulitan_manual,
                 }
                 for d in bab_drafts
@@ -365,7 +372,12 @@ def revalidate_job_drafts(
                 if not d.kesulitan_manual:
                     d.kesulitan = assigned_by_id.get(d.id, d.kesulitan)
 
+    # Tetapkan skor seragam per level (bawaan: Mudah=5, Sedang=7, Sulit=10)
+    for d in drafts:
+        d.kesulitan_skor = get_level_score(d.kesulitan, skor_per_level)
+
     # Urutkan soal sesuai level (Mudah -> Sedang -> Sulit) dan nomori ulang #1..#N per Bab
+    # Hanya dijalankan saat generate awal atau pindah bab — TIDAK saat edit/buat ulang agar nomor # tetap terkunci
     should_renumber = (
         reassign_difficulty if renumber_by_level is None else bool(renumber_by_level)
     )
@@ -376,7 +388,7 @@ def revalidate_job_drafts(
             bab_drafts.sort(
                 key=lambda d: (
                     level_rank.get(d.kesulitan, 99),
-                    int(d.kesulitan_skor or 0),
+                    int(complexity_by_id.get(d.id, 0)),
                     int(d.urutan or 0),
                     int(d.id or 0),
                 )
@@ -437,6 +449,7 @@ def revalidate_job_drafts(
             "bab": bab_num,
             "jumlah": len(bab_drafts),
             "disetujui": len(bab_approved),
+            "total_skor": sum(int(d.kesulitan_skor or 0) for d in bab_drafts),
             "target": bab_target,
             "komposisi_disetujui": validate_package_composition(bab_approved, bab_target),
             "kuota_polos": plain_quota,
@@ -529,6 +542,7 @@ def _collect_valid_candidates(
     runtime_settings: dict[str, Any],
     llm: LLMProvider,
     initial_excluded_hexes: set[str] | None = None,
+    gaya_soal: str = "mixed",
 ) -> list[dict[str, Any]]:
     """Minta kandidat dari LLM lalu saring secara deterministik (panjang huruf, jumlah kata, unik,
     bisa disusun rebus, dan TANPA pengulangan ikon antar soal dalam 1 volume/job).
@@ -620,6 +634,20 @@ def _collect_valid_candidates(
             )
 
             if length_ok:
+                # Tentukan gaya sel untuk soal ini: pada mode 'mixed', bergantian antara
+                # gaya menantang (_ _ ❌ & ❌LAMA=BARU) dan gaya klasik 2x2 agar variatif & seru
+                req_style = (gaya_soal or "mixed").strip().lower()
+                if req_style == "mixed":
+                    slot_style = (
+                        "challenging"
+                        if (len(accepted_solvable) % 2 == 1)
+                        else "classic"
+                    )
+                elif req_style == "challenging":
+                    slot_style = "challenging"
+                else:
+                    slot_style = "classic"
+
                 # 1. Prioritas utama: susun rebus HANYA dari ikon yang belum pernah dipakai di job ini
                 prep = _prepare_rebus_and_materials(
                     jawaban_raw=jawaban_disp,
@@ -628,7 +656,20 @@ def _collect_valid_candidates(
                     icons_by_id=icons_by_id,
                     runtime_settings=runtime_settings,
                     excluded_hexes=used_job_hexes,
+                    style_mode=slot_style,
                 )
+                # Bila gaya slot pertama tidak ketemu di mode mixed, coba gaya pasangannya
+                if not prep["rebus"] and req_style == "mixed":
+                    alt_style = "classic" if slot_style == "challenging" else "challenging"
+                    prep = _prepare_rebus_and_materials(
+                        jawaban_raw=jawaban_disp,
+                        bahasa=bahasa,
+                        icons=icons,
+                        icons_by_id=icons_by_id,
+                        runtime_settings=runtime_settings,
+                        excluded_hexes=used_job_hexes,
+                        style_mode=alt_style,
+                    )
                 prep["usulan_kesulitan"] = str(item.get("usulan_kesulitan") or "Mudah")
                 if prep["rebus"]:
                     used_job_hexes.update(_extract_rebus_hexes(prep["rebus"]))
@@ -644,6 +685,7 @@ def _collect_valid_candidates(
                         icons_by_id=icons_by_id,
                         runtime_settings=runtime_settings,
                         excluded_hexes=None,
+                        style_mode=slot_style,
                     )
                     prep_any_icon["usulan_kesulitan"] = prep["usulan_kesulitan"]
                     if prep_any_icon["rebus"]:
@@ -699,6 +741,7 @@ def generate_job_with_drafts(
     jumlah_bab: int = 1,
     nama_volume: str = "",
     gaya_warna_ikon: str | None = None,
+    gaya_soal: str = "mixed",
 ) -> tuple[GenerationJob, dict[str, Any]]:
     """Alur lengkap generate (mendukung 1 Volume = N Bab x 10 soal & batch LLM hemat kuota)."""
     lang = (bahasa or package.bahasa_konten or "id").strip().lower()
@@ -740,6 +783,7 @@ def generate_job_with_drafts(
         icons_by_id=icons_by_id,
         runtime_settings=runtime_settings,
         llm=llm,
+        gaya_soal=gaya_soal,
     )
 
     job = GenerationJob(
@@ -978,8 +1022,9 @@ def regenerate_single_draft(
     draft.petunjuk = texts["petunjuk"]
     draft.penjelasan = texts["penjelasan"] or prep["penjelasan_bahan"]
     draft.varian_jawaban = []
-    draft.kesulitan_skor = prep["kesulitan_skor"]
-    draft.kesulitan_manual = False
+    # Pertahankan nomor urut (#), bab, dan tingkat kesulitan slot agar posisi soal tidak bergeser/acak
+    skor_per_level = runtime_settings.get("skor_per_level") or dict(DEFAULT_LEVEL_SCORES)
+    draft.kesulitan_skor = get_level_score(draft.kesulitan, skor_per_level)
     draft.status = "draf"
 
     render_draft_image_if_eligible(
@@ -988,7 +1033,9 @@ def regenerate_single_draft(
     job.llm_usage = _merge_llm_usage(job.llm_usage, llm.get_usage_summary())
 
     db.session.commit()
-    summary = revalidate_job_drafts(job, reassign_difficulty=True, renumber_by_level=True)
+    summary = revalidate_job_drafts(
+        job, reassign_difficulty=False, renumber_by_level=False
+    )
     return draft, summary
 
 

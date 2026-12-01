@@ -57,6 +57,7 @@ def _job_composition_summary(job: GenerationJob) -> dict:
             "bab": bab_num,
             "jumlah": len(bab_drafts),
             "disetujui": len(bab_approved),
+            "total_skor": sum(int(d.kesulitan_skor or 0) for d in bab_drafts),
             "target": bab_target,
             "komposisi_disetujui": validate_package_composition(bab_approved, bab_target),
         }
@@ -119,6 +120,9 @@ def generate_questions():
     bahasa = data.get("bahasa")
     komposisi_override = data.get("komposisi")
     gaya_warna_ikon = data.get("gaya_warna_ikon")
+    gaya_soal = str(data.get("gaya_soal") or "mixed").strip().lower()
+    if gaya_soal not in ("mixed", "challenging", "classic"):
+        gaya_soal = "mixed"
 
     try:
         llm = get_llm_provider(current_app.config)
@@ -133,6 +137,7 @@ def generate_questions():
             jumlah_bab=jumlah_bab,
             nama_volume=nama_volume,
             gaya_warna_ikon=str(gaya_warna_ikon).strip() if gaya_warna_ikon else None,
+            gaya_soal=gaya_soal,
         )
     except LLMError as exc:
         return jsonify({"error": f"Gagal memanggil AI: {exc}"}), 502

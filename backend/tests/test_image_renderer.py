@@ -114,6 +114,27 @@ def test_render_3_cells_and_4_cells_exact_980x780_cream_bg(tmp_path):
         assert box.x0 >= 0 and box.y0 >= 0
         assert box.x1 <= 980 and box.y1 <= 780
 
+    # Uji mode menantang: balon pola posisi (_ _ ❌KU) + balon ganti langsung (❌B = H) + ikon '+' (2795)
+    rebus_challenging = [
+        {"tipe": "ikon", "kode_hex": "1f4d5", "kata": "BUKU", "coret": "B", "ganti": "H", "gaya_balon": "ganti"},
+        {"tipe": "huruf", "teks": "M"},
+        {"tipe": "ikon", "kode_hex": "1f6c1", "kata": "MANDI", "coret": None},
+        {"tipe": "ikon", "kode_hex": "2795", "kata": "TAMBAH", "coret": None},
+    ]
+    out_ch = tmp_path / "hukum_mandi_tambah.png"
+    res_ch = render_rebus_card(
+        rebus_challenging,
+        by_id,
+        out_ch,
+        jawaban_utama="HUKUM MANDI TAMBAH",
+        icons_by_hex=by_hex,
+        icon_color_mode="natural",
+    )
+    assert out_ch.exists()
+    assert res_ch.icon_count == 3
+    assert len(res_ch.bubble_boxes) == 1
+    assert res_ch.bubble_boxes[0].text == "B = H"
+
 
 def test_render_refuses_to_create_image_when_answer_mismatch(tmp_path):
     by_hex, by_id = _icons_maps()
@@ -202,3 +223,63 @@ def test_generate_rate_limiting_returns_429(app, client, auth_headers):
     third = client.post("/api/generate", headers=auth_headers, json=payload)
     assert third.status_code == 429
     assert "Retry-After" in third.headers
+
+
+def test_ai_cartoon_svg_and_png_rendering(tmp_path):
+    from backend.core.image_renderer import (
+        is_custom_cartoon_svg,
+        outline_twemoji_svg_natural,
+        remove_solid_white_background,
+        render_rebus_card,
+    )
+    from backend.services.llm.base import sanitize_cartoon_svg
+
+    # 1. Sanitasi SVG kartun: hapus <script>, <text>, dan <rect> latar penuh
+    dirty_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">'
+        '<defs><linearGradient id="g1"><stop offset="0%" stop-color="#FF9E64"/><stop offset="100%" stop-color="#F25F4C"/></linearGradient></defs>'
+        '<rect x="0" y="0" width="256" height="256" fill="#FFFFFF"/>'
+        '<script>alert(1)</script>'
+        '<text x="10" y="20">LABEL</text>'
+        '<circle cx="128" cy="128" r="88" fill="url(#g1)" stroke="#2B1B17" stroke-width="5"/>'
+        '</svg>'
+    )
+    clean_svg = sanitize_cartoon_svg(dirty_svg)
+    assert "<script" not in clean_svg.lower()
+    assert "<text" not in clean_svg.lower()
+    assert 'width="256"' not in clean_svg
+    assert is_custom_cartoon_svg(clean_svg.encode("utf-8"))
+    # Kartun AI dipertahankan utuh (tidak ditimpa outline Twemoji 0.26)
+    assert outline_twemoji_svg_natural(clean_svg.encode("utf-8")) == clean_svg.encode("utf-8")
+
+    # 2. Hapus latar putih solid pada PNG kartun raster -> RGBA transparan
+    white_img = Image.new("RGBA", (64, 64), (255, 255, 255, 255))
+    for y in range(20, 44):
+        for x in range(20, 44):
+            white_img.putpixel((x, y), (220, 40, 40, 255))
+    cut = remove_solid_white_background(white_img)
+    assert cut.size == (24, 24)
+    assert cut.getpixel((12, 12))[3] == 255
+
+    # 3. Render kartu 980x780 menggunakan gabungan kartun SVG AI & PNG AI
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    (cache_dir / "ai_kartun_svg.svg").write_text(clean_svg, encoding="utf-8")
+    cut.save(cache_dir / "ai_kartun_png.png", format="PNG")
+
+    rebus = [
+        {"tipe": "ikon", "kode_hex": "ai_kartun_svg", "kata": "BECAK", "coret": "CAK", "gaya_balon": "posisi"},
+        {"tipe": "ikon", "kode_hex": "ai_kartun_png", "kata": "UDANG", "coret": "U", "gaya_balon": "posisi"},
+        {"tipe": "huruf", "teks": "AN"},
+    ]
+    out_png = tmp_path / "card_cartoon.png"
+    res = render_rebus_card(
+        rebus=rebus,
+        jawaban_utama="BEDANG AN",
+        icons_by_id={},
+        output_path=out_png,
+        cache_dir=cache_dir,
+    )
+    assert out_png.exists()
+    assert (res.width, res.height) == (980, 780)
+    assert res.icon_count == 2

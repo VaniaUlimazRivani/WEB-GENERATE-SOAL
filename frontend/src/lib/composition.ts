@@ -69,6 +69,7 @@ export function evaluateCellPreview(cell: {
   tipe: "ikon" | "huruf";
   kata?: string;
   coret?: string | null;
+  ganti?: string | null;
   teks?: string;
 }): string | null {
   if (cell.tipe === "huruf") {
@@ -82,11 +83,22 @@ export function evaluateCellPreview(cell: {
   const coret = (cell.coret || "").toUpperCase().replace(/[^A-Z]/g, "");
   if (!coret) return kata;
   if (coret.length > 3 || !kata.includes(coret)) return null;
+  const ganti = (cell.ganti || "").toUpperCase().replace(/[^A-Z]/g, "");
+  if (ganti) {
+    if (ganti.length > 3) return null;
+    return kata.replace(coret, ganti);
+  }
   const res = kata.replace(coret, ""); // hanya kemunculan pertama
   return res.length > 0 ? res : null;
 }
 
-export function twemojiSvgUrl(kodeHex?: string | null): string | null {
+export function twemojiSvgUrl(
+  kodeHex?: string | null,
+  cacheBust?: number | string
+): string | null {
   if (!kodeHex) return null;
-  return `https://raw.githubusercontent.com/twitter/twemoji/master/assets/svg/${kodeHex.toLowerCase()}.svg`;
+  const clean = kodeHex.trim().toLowerCase();
+  if (!clean) return null;
+  const base = `/api/backend/icons/${encodeURIComponent(clean)}/image`;
+  return cacheBust ? `${base}?v=${encodeURIComponent(String(cacheBust))}` : base;
 }

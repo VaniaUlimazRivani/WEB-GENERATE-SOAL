@@ -24,6 +24,7 @@ export interface GenerateFormValues {
   bahasa: string;
   komposisi: Record<string, number>;
   gaya_warna_ikon: "natural" | "red_monochrome";
+  gaya_soal: "mixed" | "challenging" | "classic";
 }
 
 interface GenerateFormProps {
@@ -105,6 +106,9 @@ export function GenerateForm({
   const [gayaWarnaIkon, setGayaWarnaIkon] = useState<
     "natural" | "red_monochrome"
   >("natural");
+  const [gayaSoal, setGayaSoal] = useState<"mixed" | "challenging" | "classic">(
+    "mixed"
+  );
   const [elapsedSec, setElapsedSec] = useState(0);
   const [komposisi, setKomposisi] = useState<Record<string, number>>(() =>
     packages[0]
@@ -271,6 +275,7 @@ export function GenerateForm({
       bahasa,
       komposisi,
       gaya_warna_ikon: gayaWarnaIkon,
+      gaya_soal: gayaSoal,
     });
   }
 
@@ -502,6 +507,38 @@ export function GenerateForm({
               </option>
               <option value="red_monochrome">
                 Gaya Merah 4 Warna (monokrom klasik)
+              </option>
+            </select>
+          </div>
+
+          <div className="sm:col-span-2">
+            <label
+              htmlFor="select-gaya-soal"
+              className="block text-sm font-semibold text-brand-ink mb-1.5"
+            >
+              Gaya Soal Rebus
+            </label>
+            <select
+              id="select-gaya-soal"
+              value={gayaSoal}
+              onChange={(e) =>
+                setGayaSoal(
+                  e.target.value === "challenging" || e.target.value === "classic"
+                    ? e.target.value
+                    : "mixed"
+                )
+              }
+              disabled={submitting}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm"
+            >
+              <option value="mixed">
+                Campuran Menantang (Klasik 2×2 + Balon &ldquo;_ _ ❌&rdquo; &amp; &ldquo;❌B = H&rdquo;)
+              </option>
+              <option value="challenging">
+                Fokus Menantang (3 Ikon · Balon &ldquo;_ _ ❌&rdquo; &amp; &ldquo;❌B = H&rdquo;)
+              </option>
+              <option value="classic">
+                Klasik 2×2 (Ikon + Sel Huruf Bergantian)
               </option>
             </select>
           </div>
