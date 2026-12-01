@@ -18,6 +18,7 @@ from backend.services.admin import (
     serialize_questions_json,
 )
 from backend.services.generator_service import (
+    approve_all_valid_drafts,
     build_job_export_zip,
     generate_job_with_drafts,
     get_sorted_approved_export_data,
@@ -313,6 +314,33 @@ def send_job_to_admin(job_id: int):
                 "status": "berhasil",
                 "hasil_admin": result,
                 "ditambahkan_ke_existing": added_existing,
+            }
+        ),
+        200,
+    )
+
+
+@jobs_bp.post("/jobs/<int:job_id>/approve-all")
+@jwt_required()
+def approve_all_job_drafts(job_id: int):
+    """Setujui seluruh draf yang lolos validasi dalam satu volume sekaligus."""
+    job = db.session.get(GenerationJob, job_id)
+    if not job:
+        return jsonify({"error": "Job tidak ditemukan."}), 404
+
+    data = request.get_json(silent=True) or {}
+    include_rejected = bool(data.get("include_rejected", False))
+    res = approve_all_valid_drafts(job, include_rejected=include_rejected)
+    db.session.refresh(job)
+    return (
+        jsonify(
+            {
+                "job": job.to_dict(include_drafts=True),
+                "ringkasan": res["ringkasan"],
+                "disetujui_baru": res["disetujui_baru"],
+                "sudah_disetujui": res["sudah_disetujui"],
+                "dilewati_gagal_validasi": res["dilewati_gagal_validasi"],
+                "dilewati_ditolak": res["dilewati_ditolak"],
             }
         ),
         200,

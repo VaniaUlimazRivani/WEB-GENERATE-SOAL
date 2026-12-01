@@ -243,4 +243,30 @@ describe("DraftCard (Layar 2 Periksa Draf - Gaya 2x2)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Unduh PNG/i }));
     expect(onDownload).toHaveBeenCalledWith(101, "BUNGA KAMBOJA");
   });
+
+  it("menampilkan tombol Pindah Paket / Vol serta mempertahankan tombol Setujui dan Tolak", () => {
+    const onOpenMoveVolume = vi.fn();
+    const draft = makeDraft();
+    render(
+      <DraftCard
+        draft={draft}
+        allowedDifficulties={["Mudah", "Sedang", "Sulit"]}
+        icons={SAMPLE_ICONS}
+        iconsById={ICONS_BY_ID}
+        onOpenMoveVolume={onOpenMoveVolume}
+        onSaveEdit={vi.fn().mockResolvedValue(undefined)}
+        onApprove={vi.fn().mockResolvedValue(undefined)}
+        onReject={vi.fn().mockResolvedValue(undefined)}
+        onRegenerate={vi.fn().mockResolvedValue(undefined)}
+      />
+    );
+
+    const moveBtn = screen.getByRole("button", { name: /Pindah Paket \/ Vol/i });
+    expect(moveBtn).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Setujui$/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Tolak$/i })).toBeInTheDocument();
+
+    fireEvent.click(moveBtn);
+    expect(onOpenMoveVolume).toHaveBeenCalledWith(draft);
+  });
 });

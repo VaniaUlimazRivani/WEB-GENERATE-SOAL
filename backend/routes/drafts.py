@@ -14,12 +14,14 @@ from backend.core.text_builder import (
     build_neutral_visual_description,
 )
 from backend.extensions import db
-from backend.models import Draft, GenerationJob
+from backend.models import Draft, GenerationJob, Package
+from backend.routes.packages import _compute_next_volume_for_package
 from backend.services.generator_service import (
     cycle_draft_background,
     get_runtime_settings,
     load_icon_catalog,
     move_draft_position,
+    move_draft_to_job,
     regenerate_single_draft,
     render_draft_image_if_eligible,
     revalidate_job_drafts,
@@ -312,20 +314,88 @@ def change_draft_background(draft_id: int):
 @drafts_bp.post("/<int:draft_id>/move")
 @jwt_required()
 def move_draft(draft_id: int):
-    """Pindahkan urutan soal (naik/turun dalam bab atau pindah ke bab lain)."""
+    """Pindahkan soal: naik/turun dalam bab, pindah bab, atau pindah antar Volume / Paket berbeda."""
     draft = db.session.get(Draft, draft_id)
     if not draft:
         return jsonify({"error": "Draf tidak ditemukan."}), 404
 
+    source_job = draft.job
     data = request.get_json(silent=True) or {}
     direction = data.get("direction")
     target_bab = data.get("target_bab")
+    target_job_id = data.get("target_job_id")
+    target_paket_id = data.get("target_paket_id")
+    target_nama_volume = str(data.get("target_nama_volume", "") or "").strip()
 
+    # 1. Pindah antar Volume / Paket berbeda
+    if target_job_id is not None or target_paket_id is not None:
+        target_job: GenerationJob | None = None
+        if target_job_id is not None:
+            try:
+                target_job = db.session.get(GenerationJob, int(target_job_id))
+            except (TypeError, ValueError):
+                return jsonify({"error": "target_job_id tidak valid."}), 400
+            if not target_job:
+                return jsonify({"error": "Volume/Job tujuan tidak ditemukan."}), 404
+        else:
+            try:
+                pkg = db.session.get(Package, int(target_paket_id))
+            except (TypeError, ValueError):
+                return jsonify({"error": "target_paket_id tidak valid."}), 400
+            if not pkg:
+                return jsonify({"error": "Paket tujuan tidak ditemukan."}), 404
+
+            # Buat volume baru di paket tujuan (atau gunakan nama_volume yang diminta)
+            _, next_vol = _compute_next_volume_for_package(pkg)
+            vol_name = target_nama_volume or next_vol
+            dest_bab_val = max(1, min(10, int(target_bab or 1)))
+            target_job = GenerationJob(
+                paket_id=pkg.id,
+                tema=pkg.nama,
+                jumlah=0,
+                jumlah_bab=dest_bab_val,
+                nama_volume=vol_name,
+                bahasa=pkg.bahasa_konten or "id",
+                catatan="Volume tujuan pemindahan soal",
+                status="selesai",
+            )
+            db.session.add(target_job)
+            db.session.commit()
+
+        updated, source_summary, _ = move_draft_to_job(
+            draft,
+            target_job=target_job,
+            target_bab=int(target_bab) if target_bab is not None else 1,
+        )
+        db.session.refresh(source_job)
+        db.session.refresh(target_job)
+        return (
+            jsonify(
+                {
+                    "draft": updated.to_dict(),
+                    "job": source_job.to_dict(include_drafts=True),
+                    "ringkasan": source_summary,
+                    "moved_across_job": source_job.id != target_job.id,
+                    "target_job": {
+                        "id": target_job.id,
+                        "paket_id": target_job.paket_id,
+                        "paket_nama": target_job.paket.nama if target_job.paket else "",
+                        "nama_volume": target_job.nama_volume,
+                        "tema": target_job.tema,
+                        "jumlah": target_job.jumlah,
+                        "jumlah_bab": target_job.jumlah_bab,
+                    },
+                }
+            ),
+            200,
+        )
+
+    # 2. Pindah urutan / bab dalam volume yang sama
     if direction not in ("up", "down", None) or (direction is None and target_bab is None):
         return (
             jsonify(
                 {
-                    "error": "Sertakan 'direction' ('up'/'down') atau 'target_bab' (nomor bab tujuan)."
+                    "error": "Sertakan 'direction' ('up'/'down'), 'target_bab', 'target_job_id', atau 'target_paket_id'."
                 }
             ),
             400,
@@ -342,6 +412,7 @@ def move_draft(draft_id: int):
                 "draft": updated.to_dict(),
                 "job": updated.job.to_dict(include_drafts=True),
                 "ringkasan": summary,
+                "moved_across_job": False,
             }
         ),
         200,

@@ -738,5 +738,82 @@ def test_unique_icons_across_volume_no_repetition(app):
         )
 
 
+def test_move_draft_across_volumes_and_approve_all(client, auth_headers):
+    pkgs = client.get("/api/packages", headers=auth_headers).get_json()["packages"]
+    id_pkgs = [p for p in pkgs if p["bahasa_konten"] == "id"]
+    assert len(id_pkgs) >= 2
+    pkg_a, pkg_b = id_pkgs[0], id_pkgs[1]
+
+    # Buat 2 volume di 2 jenis paket berbeda
+    job_a = client.post(
+        "/api/generate",
+        headers=auth_headers,
+        json={"paket_id": pkg_a["id"], "jumlah": 4, "jumlah_bab": 1, "bahasa": "id"},
+    ).get_json()["job"]
+    job_b = client.post(
+        "/api/generate",
+        headers=auth_headers,
+        json={"paket_id": pkg_b["id"], "jumlah": 3, "jumlah_bab": 1, "bahasa": "id"},
+    ).get_json()["job"]
+
+    # 1. Pindahkan 1 soal dari Job A ke Job B (Volume & Paket berbeda)
+    moved_draft = job_a["drafts"][0]
+    move_res = client.post(
+        f"/api/drafts/{moved_draft['id']}/move",
+        headers=auth_headers,
+        json={"target_job_id": job_b["id"], "target_bab": 1},
+    )
+    assert move_res.status_code == 200
+    body = move_res.get_json()
+    assert body["moved_across_job"] is True
+    assert body["target_job"]["id"] == job_b["id"]
+    assert body["target_job"]["paket_id"] == pkg_b["id"]
+    assert len(body["job"]["drafts"]) == 3
+    assert [d["urutan"] for d in body["job"]["drafts"]] == [1, 2, 3]
+
+    # Pastikan soal benar-benar masuk ke Job B
+    job_b_after = client.get(f"/api/jobs/{job_b['id']}", headers=auth_headers).get_json()["job"]
+    assert len(job_b_after["drafts"]) == 4
+    assert any(d["id"] == moved_draft["id"] for d in job_b_after["drafts"])
+
+    # 2. Pindahkan 1 soal ke Volume baru di Paket lain (target_paket_id)
+    second_draft = body["job"]["drafts"][0]
+    move_new = client.post(
+        f"/api/drafts/{second_draft['id']}/move",
+        headers=auth_headers,
+        json={
+            "target_paket_id": pkg_b["id"],
+            "target_nama_volume": "Vol. 77",
+            "target_bab": 1,
+        },
+    )
+    assert move_new.status_code == 200
+    new_body = move_new.get_json()
+    assert new_body["moved_across_job"] is True
+    assert new_body["target_job"]["nama_volume"] == "Vol. 77"
+    assert new_body["target_job"]["jumlah"] == 1
+
+    # 3. Tolak 1 soal di Job B, lalu uji Setujui Semua Soal (approve-all)
+    rejected_id = job_b_after["drafts"][0]["id"]
+    assert (
+        client.post(f"/api/drafts/{rejected_id}/reject", headers=auth_headers).status_code
+        == 200
+    )
+    approve_all = client.post(
+        f"/api/jobs/{job_b['id']}/approve-all",
+        headers=auth_headers,
+        json={},
+    )
+    assert approve_all.status_code == 200
+    all_body = approve_all.get_json()
+    assert all_body["dilewati_ditolak"] == 1
+    assert all_body["disetujui_baru"] >= 1
+    statuses = {d["id"]: d["status"] for d in all_body["job"]["drafts"]}
+    assert statuses[rejected_id] == "ditolak"
+    for d in all_body["job"]["drafts"]:
+        if d["id"] != rejected_id and d["validasi"]["bisa_disetujui"]:
+            assert d["status"] == "disetujui"
+
+
 
 

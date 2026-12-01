@@ -7,6 +7,7 @@ import {
   ArrowUp,
   Check,
   Edit3,
+  FolderInput,
   Info,
   RefreshCw,
   Save,
@@ -34,6 +35,7 @@ interface DraftCardProps {
     draftId: number,
     payload: { direction?: "up" | "down"; target_bab?: number }
   ) => Promise<void>;
+  onOpenMoveVolume?: (draft: DraftItem) => void;
   onSaveEdit: (
     draftId: number,
     payload: Partial<{
@@ -81,6 +83,7 @@ export function DraftCard({
   canMoveDown = false,
   availableBabs = [],
   onMove,
+  onOpenMoveVolume,
   onSaveEdit,
   onApprove,
   onReject,
@@ -555,6 +558,19 @@ export function DraftCard({
             />
             <span>Buat ulang</span>
           </button>
+
+          {onOpenMoveVolume && (
+            <button
+              type="button"
+              disabled={isWorking}
+              onClick={() => onOpenMoveVolume(draft)}
+              title="Pindahkan soal ini ke Volume atau Jenis Paket lain"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#C8DFA8] bg-[#F4F8EE] px-3 py-1.5 text-xs font-semibold text-[#103D34] hover:bg-[#E7F1DA] disabled:opacity-50"
+            >
+              <FolderInput className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Pindah Paket / Vol</span>
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-2">

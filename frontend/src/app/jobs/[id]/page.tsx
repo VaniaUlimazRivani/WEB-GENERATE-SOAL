@@ -6,23 +6,29 @@ import { useParams } from "next/navigation";
 import {
   AlertCircle,
   ArrowLeft,
+  CheckCheck,
   CheckCircle2,
   Coins,
   Download,
   FolderArchive,
+  FolderInput,
   Palette,
   Send,
+  X,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { DraftCard } from "@/components/DraftCard";
 import {
   ApiError,
+  approveAllJobDrafts,
   approveDraft,
   changeDraftBackground,
   downloadDraftImage,
   downloadJobExport,
   fetchIcons,
   fetchJobDetail,
+  fetchJobs,
+  fetchPackages,
   fetchSettings,
   moveDraft,
   regenerateDraft,
@@ -36,6 +42,7 @@ import type {
   GenerationJob,
   IconItem,
   JobSummary,
+  PackageItem,
   RebusItem,
   RuntimeSettings,
 } from "@/lib/types";
@@ -48,11 +55,14 @@ export default function JobReviewPage() {
   const [summary, setSummary] = useState<JobSummary | null>(null);
   const [icons, setIcons] = useState<IconItem[]>([]);
   const [settings, setSettings] = useState<RuntimeSettings | null>(null);
+  const [allJobs, setAllJobs] = useState<GenerationJob[]>([]);
+  const [packages, setPackages] = useState<PackageItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyDraftId, setBusyDraftId] = useState<number | null>(null);
   const [imageVersions, setImageVersions] = useState<Record<number, number>>({});
   const [exporting, setExporting] = useState(false);
   const [sendingAdmin, setSendingAdmin] = useState(false);
+  const [approvingAll, setApprovingAll] = useState(false);
   const [rerenderingColor, setRerenderingColor] = useState(false);
   const [statusFilter, setStatusFilter] = useState<string>("semua");
   const [diffFilter, setDiffFilter] = useState<string>("semua");
@@ -60,20 +70,38 @@ export default function JobReviewPage() {
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
     message: string;
+    targetJobLink?: { id: number; label: string };
   } | null>(null);
+
+  // State modal pindah soal antar Volume / Paket
+  const [movingDraft, setMovingDraft] = useState<DraftItem | null>(null);
+  const [moveTargetMode, setMoveTargetMode] = useState<"existing_job" | "new_volume">(
+    "existing_job"
+  );
+  const [moveTargetJobId, setMoveTargetJobId] = useState<number | "">("");
+  const [moveTargetPaketId, setMoveTargetPaketId] = useState<number | "">("");
+  const [moveTargetVolName, setMoveTargetVolName] = useState<string>("");
+  const [moveTargetBab, setMoveTargetBab] = useState<number>(1);
+  const [movingAcross, setMovingAcross] = useState(false);
+  const [moveModalError, setMoveModalError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     if (!jobId) return;
     try {
-      const [jobRes, iconsRes, settingsRes] = await Promise.all([
-        fetchJobDetail(jobId),
-        fetchIcons(),
-        fetchSettings(),
-      ]);
+      const [jobRes, iconsRes, settingsRes, jobsRes, packagesRes] =
+        await Promise.all([
+          fetchJobDetail(jobId),
+          fetchIcons(),
+          fetchSettings(),
+          fetchJobs().catch(() => ({ jobs: [] as GenerationJob[] })),
+          fetchPackages().catch(() => ({ packages: [] as PackageItem[] })),
+        ]);
       setJob(jobRes.job);
       setSummary(jobRes.ringkasan);
       setIcons(iconsRes.icons || []);
       setSettings(settingsRes.settings);
+      setAllJobs(jobsRes.jobs || []);
+      setPackages(packagesRes.packages || []);
     } catch (err) {
       setFeedback({
         type: "error",
@@ -400,7 +428,151 @@ export default function JobReviewPage() {
     }
   }
 
+  async function handleApproveAll() {
+    if (!jobId) return;
+    setApprovingAll(true);
+    setFeedback(null);
+    try {
+      const res = await approveAllJobDrafts(jobId);
+      setJob(res.job);
+      setSummary(res.ringkasan);
+      const parts: string[] = [];
+      if (res.disetujui_baru > 0) {
+        parts.push(`${res.disetujui_baru} soal valid berhasil disetujui sekaligus`);
+      } else {
+        parts.push("Semua soal yang lolos validasi sudah disetujui");
+      }
+      if (res.dilewati_gagal_validasi > 0) {
+        parts.push(
+          `${res.dilewati_gagal_validasi} soal dilewati karena belum lolos validasi`
+        );
+      }
+      if (res.dilewati_ditolak > 0) {
+        parts.push(`${res.dilewati_ditolak} soal ditolak tetap dipertahankan`);
+      }
+      setFeedback({
+        type: "success",
+        message: `${parts.join(" · ")}.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message:
+          err instanceof ApiError
+            ? err.message
+            : "Gagal menyetujui semua soal.",
+      });
+    } finally {
+      setApprovingAll(false);
+    }
+  }
+
+  const otherJobs = useMemo(
+    () => allJobs.filter((j) => Number(j.id) !== Number(job?.id)),
+    [allJobs, job]
+  );
+
+  function openMoveVolumeModal(draft: DraftItem) {
+    setMovingDraft(draft);
+    setMoveModalError(null);
+    setMoveTargetBab(1);
+    if (otherJobs.length > 0) {
+      setMoveTargetMode("existing_job");
+      setMoveTargetJobId(otherJobs[0].id);
+    } else {
+      setMoveTargetMode("new_volume");
+      setMoveTargetJobId("");
+    }
+    const altPkg =
+      packages.find((p) => p.id !== job?.paket_id) || packages[0] || null;
+    if (altPkg) {
+      setMoveTargetPaketId(altPkg.id);
+      setMoveTargetVolName(altPkg.next_volume || "Vol. 1");
+    } else {
+      setMoveTargetPaketId("");
+      setMoveTargetVolName("");
+    }
+  }
+
+  async function handleConfirmMoveAcross(e: React.FormEvent) {
+    e.preventDefault();
+    if (!movingDraft) return;
+    setMoveModalError(null);
+    setMovingAcross(true);
+    try {
+      const payload =
+        moveTargetMode === "existing_job"
+          ? {
+              target_job_id: Number(moveTargetJobId),
+              target_bab: moveTargetBab,
+            }
+          : {
+              target_paket_id: Number(moveTargetPaketId),
+              target_nama_volume: moveTargetVolName.trim() || undefined,
+              target_bab: moveTargetBab,
+            };
+
+      if (
+        moveTargetMode === "existing_job" &&
+        (!moveTargetJobId || Number.isNaN(Number(moveTargetJobId)))
+      ) {
+        setMoveModalError("Pilih Volume tujuan terlebih dahulu.");
+        return;
+      }
+      if (
+        moveTargetMode === "new_volume" &&
+        (!moveTargetPaketId || Number.isNaN(Number(moveTargetPaketId)))
+      ) {
+        setMoveModalError("Pilih Paket tujuan terlebih dahulu.");
+        return;
+      }
+
+      const res = await moveDraft(movingDraft.id, payload);
+      setJob(res.job);
+      setSummary(res.ringkasan);
+      setMovingDraft(null);
+
+      // Segarkan daftar volume/paket di latar agar jumlah soal & next_volume mutakhir
+      Promise.all([
+        fetchJobs().catch(() => null),
+        fetchPackages().catch(() => null),
+      ]).then(([jobsRes, pkgsRes]) => {
+        if (jobsRes?.jobs) setAllJobs(jobsRes.jobs);
+        if (pkgsRes?.packages) setPackages(pkgsRes.packages);
+      });
+
+      const targetLabel = res.target_job
+        ? `${res.target_job.paket_nama || "Paket"} · ${
+            res.target_job.nama_volume || `Job #${res.target_job.id}`
+          } (Bab ${res.draft.bab})`
+        : "volume tujuan";
+
+      setFeedback({
+        type: "success",
+        message: `Soal "${res.draft.jawaban_utama}" berhasil dipindahkan ke ${targetLabel}.`,
+        targetJobLink: res.target_job
+          ? {
+              id: res.target_job.id,
+              label: `Buka ${res.target_job.paket_nama} (${res.target_job.nama_volume || `Job #${res.target_job.id}`})`,
+            }
+          : undefined,
+      });
+    } catch (err) {
+      setMoveModalError(
+        err instanceof ApiError
+          ? err.message
+          : "Gagal memindahkan soal ke volume tujuan."
+      );
+    } finally {
+      setMovingAcross(false);
+    }
+  }
+
   const approvedCount = drafts.filter((d) => d.status === "disetujui").length;
+  const approvableRemainingCount = drafts.filter(
+    (d) =>
+      d.status === "draf" && Boolean(d.validasi?.bisa_disetujui)
+  ).length;
   const totalCount = drafts.length;
   const approvedComp = summary?.komposisi_disetujui;
   const targetComp = summary?.target_komposisi || {};
@@ -556,7 +728,17 @@ export default function JobReviewPage() {
             ) : (
               <CheckCircle2 className="h-5 w-5 shrink-0 mt-0.5 text-emerald-700" aria-hidden="true" />
             )}
-            <span>{feedback.message}</span>
+            <div className="flex flex-wrap items-center gap-3">
+              <span>{feedback.message}</span>
+              {feedback.targetJobLink && (
+                <Link
+                  href={`/jobs/${feedback.targetJobLink.id}`}
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-400 bg-white px-2.5 py-1 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+                >
+                  <span>{feedback.targetJobLink.label} →</span>
+                </Link>
+              )}
+            </div>
           </div>
         )}
 
@@ -624,6 +806,7 @@ export default function JobReviewPage() {
                         canMoveDown={idx < babDrafts.length - 1}
                         availableBabs={babNumbers}
                         onMove={handleMoveDraft}
+                        onOpenMoveVolume={openMoveVolumeModal}
                         onSaveEdit={handleSaveEdit}
                         onApprove={handleApprove}
                         onReject={handleReject}
@@ -690,6 +873,27 @@ export default function JobReviewPage() {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                disabled={approvingAll || approvableRemainingCount === 0}
+                onClick={handleApproveAll}
+                title={
+                  approvableRemainingCount === 0
+                    ? "Semua soal yang lolos validasi sudah disetujui"
+                    : `Setujui sekaligus ${approvableRemainingCount} soal yang lolos validasi`
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#103D34] px-4 py-2 text-xs sm:text-sm font-bold text-white hover:bg-[#0B2C25] disabled:opacity-50"
+              >
+                <CheckCheck className="h-4 w-4 text-studio-lime" aria-hidden="true" />
+                <span>
+                  {approvingAll
+                    ? "Menyetujui..."
+                    : approvableRemainingCount > 0
+                      ? `Setujui Semua Soal (${approvableRemainingCount})`
+                      : "Semua Soal Valid Disetujui"}
+                </span>
+              </button>
+
+              <button
+                type="button"
                 disabled={exporting || approvedCount === 0}
                 onClick={() => handleExport("zip_json")}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-brand-green-dark px-3.5 py-2 text-xs sm:text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
@@ -742,6 +946,211 @@ export default function JobReviewPage() {
             </div>
           </div>
         </footer>
+      )}
+
+      {/* Modal Pindah Soal antar Volume / Jenis Paket */}
+      {movingDraft && (
+        <div
+          role="dialog"
+          aria-modal={true}
+          aria-label={`Pindahkan soal ${movingDraft.jawaban_utama} ke Volume atau Paket lain`}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-[1px]"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !movingAcross) {
+              setMovingDraft(null);
+            }
+          }}
+        >
+          <form
+            onSubmit={handleConfirmMoveAcross}
+            className="w-full max-w-lg rounded-2xl border border-[#DCE6CF] bg-white p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-brand-navy flex items-center gap-2">
+                  <FolderInput className="h-4 w-4 text-[#103D34]" aria-hidden="true" />
+                  <span>Pindah Soal ke Volume / Paket Lain</span>
+                </h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  Soal{" "}
+                  <strong className="text-brand-ink">
+                    #{movingDraft.urutan} · {movingDraft.jawaban_utama}
+                  </strong>{" "}
+                  saat ini berada di{" "}
+                  <strong>
+                    {job?.paket_nama || `Paket #${job?.paket_id}`} ·{" "}
+                    {job?.nama_volume || `Job #${job?.id}`} (Bab {movingDraft.bab || 1})
+                  </strong>
+                  .
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={movingAcross}
+                onClick={() => setMovingDraft(null)}
+                aria-label="Tutup dialog pindah soal"
+                className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {moveModalError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-900"
+              >
+                {moveModalError}
+              </div>
+            )}
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={otherJobs.length === 0}
+                onClick={() => setMoveTargetMode("existing_job")}
+                className={`flex-1 rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                  moveTargetMode === "existing_job"
+                    ? "bg-[#103D34] text-white border-[#103D34]"
+                    : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50 disabled:opacity-45"
+                }`}
+              >
+                Volume yang Sudah Ada ({otherJobs.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setMoveTargetMode("new_volume")}
+                className={`flex-1 rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                  moveTargetMode === "new_volume"
+                    ? "bg-[#103D34] text-white border-[#103D34]"
+                    : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                }`}
+              >
+                Buat Volume Baru di Paket Lain
+              </button>
+            </div>
+
+            {moveTargetMode === "existing_job" ? (
+              <div className="space-y-3">
+                <div>
+                  <label
+                    htmlFor="move-target-job"
+                    className="block text-xs font-semibold text-brand-ink mb-1"
+                  >
+                    Pilih Paket &amp; Volume Tujuan
+                  </label>
+                  <select
+                    id="move-target-job"
+                    value={moveTargetJobId}
+                    onChange={(e) =>
+                      setMoveTargetJobId(e.target.value ? Number(e.target.value) : "")
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-brand-ink"
+                    required
+                  >
+                    <option value="">-- Pilih Volume tujuan --</option>
+                    {otherJobs.map((j) => (
+                      <option key={j.id} value={j.id}>
+                        {j.paket_nama || `Paket #${j.paket_id}`} —{" "}
+                        {j.nama_volume || `Job #${j.id}`} ({j.jumlah} soal · {j.tema})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div>
+                  <label
+                    htmlFor="move-target-paket"
+                    className="block text-xs font-semibold text-brand-ink mb-1"
+                  >
+                    Pilih Jenis Paket Tujuan
+                  </label>
+                  <select
+                    id="move-target-paket"
+                    value={moveTargetPaketId}
+                    onChange={(e) => {
+                      const nextId = e.target.value ? Number(e.target.value) : "";
+                      setMoveTargetPaketId(nextId);
+                      const found = packages.find((p) => p.id === nextId);
+                      if (found) {
+                        setMoveTargetVolName(found.next_volume || "Vol. 1");
+                      }
+                    }}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-brand-ink"
+                    required
+                  >
+                    <option value="">-- Pilih Jenis Paket --</option>
+                    {packages.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.nama} (lanjut {p.next_volume || "Vol. 1"})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="move-target-vol-name"
+                    className="block text-xs font-semibold text-brand-ink mb-1"
+                  >
+                    Nama Volume Baru
+                  </label>
+                  <input
+                    id="move-target-vol-name"
+                    type="text"
+                    value={moveTargetVolName}
+                    onChange={(e) => setMoveTargetVolName(e.target.value)}
+                    placeholder="Contoh: Vol. 5"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                    required
+                  />
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="move-target-bab"
+                className="block text-xs font-semibold text-brand-ink mb-1"
+              >
+                Masukkan ke Bab
+              </label>
+              <select
+                id="move-target-bab"
+                value={moveTargetBab}
+                onChange={(e) => setMoveTargetBab(Number(e.target.value))}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium"
+              >
+                {[1, 2, 3, 4, 5].map((b) => (
+                  <option key={b} value={b}>
+                    Bab {b}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={movingAcross}
+                onClick={() => setMovingDraft(null)}
+                className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={movingAcross}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-studio-terracotta px-4 py-2 text-xs font-bold text-white hover:bg-studio-terracotta-dark disabled:opacity-60"
+              >
+                <FolderInput className="h-3.5 w-3.5 text-studio-lime" aria-hidden="true" />
+                <span>{movingAcross ? "Memindahkan..." : "Pindahkan Soal"}</span>
+              </button>
+            </div>
+          </form>
+        </div>
       )}
     </AppShell>
   );

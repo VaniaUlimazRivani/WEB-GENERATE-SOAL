@@ -224,6 +224,23 @@ export function sendJobToAdmin(jobId: number | string) {
   });
 }
 
+export function approveAllJobDrafts(
+  jobId: number | string,
+  includeRejected = false
+) {
+  return requestJson<{
+    job: GenerationJob;
+    ringkasan: JobSummary;
+    disetujui_baru: number;
+    sudah_disetujui: number;
+    dilewati_gagal_validasi: number;
+    dilewati_ditolak: number;
+  }>(`/api/backend/jobs/${jobId}/approve-all`, {
+    method: "POST",
+    body: JSON.stringify({ include_rejected: includeRejected }),
+  });
+}
+
 // --- Draf ---
 export function updateDraft(
   draftId: number,
@@ -273,12 +290,28 @@ export function regenerateDraft(draftId: number, catatan?: string) {
 
 export function moveDraft(
   draftId: number,
-  payload: { direction?: "up" | "down"; target_bab?: number }
+  payload: {
+    direction?: "up" | "down";
+    target_bab?: number;
+    target_job_id?: number;
+    target_paket_id?: number;
+    target_nama_volume?: string;
+  }
 ) {
   return requestJson<{
     draft: DraftItem;
     job: GenerationJob;
     ringkasan: JobSummary;
+    moved_across_job?: boolean;
+    target_job?: {
+      id: number;
+      paket_id: number;
+      paket_nama: string;
+      nama_volume: string;
+      tema: string;
+      jumlah: number;
+      jumlah_bab: number;
+    };
   }>(`/api/backend/drafts/${draftId}/move`, {
     method: "POST",
     body: JSON.stringify(payload),

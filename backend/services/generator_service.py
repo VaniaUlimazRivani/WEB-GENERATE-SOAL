@@ -1087,6 +1087,130 @@ def move_draft_position(
     return draft, summary
 
 
+def move_draft_to_job(
+    draft: Draft,
+    *,
+    target_job: GenerationJob,
+    target_bab: int | None = None,
+) -> tuple[Draft, dict[str, Any], dict[str, Any]]:
+    """Pindahkan satu soal ke Volume / Paket lain (target_job) dan validasi ulang kedua job."""
+    source_job = draft.job
+    if not source_job:
+        raise ValueError("Job asal untuk draf tidak ditemukan.")
+    if source_job.id == target_job.id:
+        updated, summary = move_draft_position(draft, target_bab=target_bab)
+        return updated, summary, summary
+
+    old_bab = int(draft.bab or 1)
+    dest_bab = max(1, min(10, int(target_bab or 1)))
+    if dest_bab > (target_job.jumlah_bab or 1):
+        target_job.jumlah_bab = dest_bab
+
+    dest_siblings = (
+        Draft.query.filter_by(job_id=target_job.id, bab=dest_bab)
+        .order_by(Draft.urutan, Draft.id)
+        .all()
+    )
+    next_urutan = (
+        max((int(d.urutan or 0) for d in dest_siblings), default=0) + 1
+    )
+
+    draft.job_id = target_job.id
+    draft.bab = dest_bab
+    draft.urutan = next_urutan
+
+    # Pindahkan/salin file gambar ke folder job tujuan bila ada
+    if draft.gambar_path:
+        old_img = Path(draft.gambar_path)
+        if old_img.exists():
+            images_root = Path(
+                current_app.config.get(
+                    "GENERATED_IMAGES_DIR",
+                    str(PROJECT_ROOT / "backend" / "data" / "generated_images"),
+                )
+            )
+            new_dir = images_root / f"job_{target_job.id}"
+            new_dir.mkdir(parents=True, exist_ok=True)
+            new_img = new_dir / f"draft_{draft.id}.png"
+            if new_img.resolve() != old_img.resolve():
+                new_img.write_bytes(old_img.read_bytes())
+                draft.gambar_path = str(new_img)
+
+    db.session.flush()
+
+    # Rapikan nomor urut (#1..#N) di bab asal agar tidak ada nomor yang bolong
+    remaining_old_bab = (
+        Draft.query.filter_by(job_id=source_job.id, bab=old_bab)
+        .order_by(Draft.urutan, Draft.id)
+        .all()
+    )
+    for pos, d in enumerate(remaining_old_bab, start=1):
+        d.urutan = pos
+
+    source_job.jumlah = Draft.query.filter_by(job_id=source_job.id).count()
+    target_job.jumlah = Draft.query.filter_by(job_id=target_job.id).count()
+    db.session.commit()
+
+    source_summary = revalidate_job_drafts(
+        source_job, reassign_difficulty=False, renumber_by_level=False
+    )
+    target_summary = revalidate_job_drafts(
+        target_job, reassign_difficulty=False, renumber_by_level=False
+    )
+
+    # Jika setelah pindah ke paket baru validasi tidak lolos, turunkan status disetujui ke draf
+    db.session.refresh(draft)
+    if draft.status == "disetujui" and not (draft.validasi or {}).get(
+        "bisa_disetujui", False
+    ):
+        draft.status = "draf"
+        db.session.commit()
+        target_summary = revalidate_job_drafts(
+            target_job, reassign_difficulty=False, renumber_by_level=False
+        )
+        db.session.refresh(draft)
+
+    return draft, source_summary, target_summary
+
+
+def approve_all_valid_drafts(
+    job: GenerationJob, *, include_rejected: bool = False
+) -> dict[str, Any]:
+    """Setujui seluruh draf yang lolos validasi dalam satu job sekaligus."""
+    revalidate_job_drafts(job, reassign_difficulty=False, renumber_by_level=False)
+    drafts = Draft.query.filter_by(job_id=job.id).order_by(Draft.bab, Draft.urutan, Draft.id).all()
+
+    disetujui_baru = 0
+    sudah_disetujui = 0
+    dilewati_gagal = 0
+    dilewati_ditolak = 0
+
+    for d in drafts:
+        if d.status == "disetujui":
+            sudah_disetujui += 1
+            continue
+        if d.status == "ditolak" and not include_rejected:
+            dilewati_ditolak += 1
+            continue
+        if (d.validasi or {}).get("bisa_disetujui", False):
+            d.status = "disetujui"
+            disetujui_baru += 1
+        else:
+            dilewati_gagal += 1
+
+    db.session.commit()
+    summary = revalidate_job_drafts(
+        job, reassign_difficulty=False, renumber_by_level=False
+    )
+    return {
+        "ringkasan": summary,
+        "disetujui_baru": disetujui_baru,
+        "sudah_disetujui": sudah_disetujui,
+        "dilewati_gagal_validasi": dilewati_gagal,
+        "dilewati_ditolak": dilewati_ditolak,
+    }
+
+
 def rerender_job_images(
     job: GenerationJob, *, icon_color_mode: str | None = None
 ) -> int:
