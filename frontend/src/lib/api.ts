@@ -1,9 +1,12 @@
 import type {
+  CompareModelsResponse,
   DraftItem,
   ExistingQuestionItem,
   GenerationJob,
   IconItem,
   JobSummary,
+  ModelQuotaItem,
+  ModelQuotaSnapshot,
   PackageItem,
   RebusItem,
   RuntimeSettings,
@@ -417,34 +420,135 @@ export function updateSettings(payload: Partial<RuntimeSettings>) {
   });
 }
 
-// --- Soal Eksisting ---
-export function fetchExistingQuestions() {
+// --- Soal Eksisting & puzzles.sql ---
+export function fetchExistingQuestions(q?: string, limit?: number) {
+  const params = new URLSearchParams();
+  if (q && q.trim()) params.set("q", q.trim());
+  if (limit && limit > 0) params.set("limit", String(limit));
+  const qs = params.toString() ? `?${params.toString()}` : "";
   return requestJson<{
     existing_questions: ExistingQuestionItem[];
     total: number;
-  }>("/api/backend/existing-questions");
+    matched_total?: number;
+    sumber_counts?: Record<string, number>;
+    puzzles_sql_available?: boolean;
+    puzzles_sql_name?: string | null;
+  }>(`/api/backend/existing-questions${qs}`);
+}
+
+export function syncPuzzlesSqlBank() {
+  return requestJson<{
+    status: string;
+    file: string;
+    diimpor: number;
+    dilewati: number;
+    total_sql: number;
+    total_bank: number;
+  }>("/api/backend/existing-questions/sync-puzzles-sql", {
+    method: "POST",
+  });
 }
 
 export function importExistingQuestionsCsv(fileOrText: File | string, paketId?: number) {
   if (typeof fileOrText === "string") {
-    return requestJson<{ status: string; diimpor: number; dilewati: number }>(
-      "/api/backend/existing-questions/import",
-      {
-        method: "POST",
-        body: JSON.stringify({ csv: fileOrText, paket_id: paketId ?? null }),
-      }
-    );
+    const isSql =
+      fileOrText.toLowerCase().includes("insert into") &&
+      fileOrText.toLowerCase().includes("puzzles");
+    return requestJson<{
+      status: string;
+      format?: string;
+      diimpor: number;
+      dilewati: number;
+      total_bank?: number;
+    }>("/api/backend/existing-questions/import", {
+      method: "POST",
+      body: JSON.stringify(
+        isSql
+          ? { sql: fileOrText, paket_id: paketId ?? null }
+          : { csv: fileOrText, paket_id: paketId ?? null }
+      ),
+    });
   }
   const form = new FormData();
   form.append("file", fileOrText);
   if (paketId) {
     form.append("paket_id", String(paketId));
   }
-  return requestJson<{ status: string; diimpor: number; dilewati: number }>(
-    "/api/backend/existing-questions/import",
+  return requestJson<{
+    status: string;
+    format?: string;
+    diimpor: number;
+    dilewati: number;
+    total_bank?: number;
+  }>("/api/backend/existing-questions/import", {
+    method: "POST",
+    body: form,
+  });
+}
+
+// --- Multi-Model Gemini, Sisa Kuota Token & Compare + SS ---
+export function fetchModelsQuota() {
+  return requestJson<ModelQuotaSnapshot>("/api/backend/models/quota");
+}
+
+export function updateModelsConfig(
+  models: Array<
+    Pick<
+      ModelQuotaItem,
+      "model" | "label" | "enabled" | "daily_token_limit" | "daily_request_limit" | "notes"
+    >
+  >
+) {
+  return requestJson<ModelQuotaSnapshot>("/api/backend/models/config", {
+    method: "PATCH",
+    body: JSON.stringify({ models }),
+  });
+}
+
+export function resetModelsQuota(model?: string) {
+  return requestJson<{ status: string; quota: ModelQuotaSnapshot }>(
+    "/api/backend/models/quota/reset",
     {
       method: "POST",
-      body: form,
+      body: JSON.stringify(model ? { model } : {}),
     }
   );
+}
+
+export function compareModels(payload: {
+  paket_id: number;
+  models: string[];
+  tema?: string;
+  jumlah?: number;
+  bahasa?: string;
+  catatan?: string;
+  gaya_soal?: "mixed" | "challenging" | "classic";
+}) {
+  return requestJson<CompareModelsResponse>("/api/backend/models/compare", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function downloadCompareScreenshot(compareId: string): Promise<string> {
+  const res = await fetch(
+    `/api/backend/models/compare/${encodeURIComponent(compareId)}/screenshot?download=1`,
+    { credentials: "same-origin", cache: "no-store" }
+  );
+  if (!res.ok) {
+    throw new ApiError("Gagal mengunduh screenshot perbandingan.", res.status);
+  }
+  const blob = await res.blob();
+  const filename = `${compareId}_perbandingan_model.png`;
+  if (typeof window !== "undefined") {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+  return filename;
 }

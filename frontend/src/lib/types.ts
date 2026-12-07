@@ -166,3 +166,102 @@ export interface ExistingQuestionItem {
   paket_id: number | null;
   sumber: string;
 }
+
+export interface ModelQuotaItem {
+  priority: number;
+  model: string;
+  label: string;
+  enabled: boolean;
+  notes: string;
+  status: "aktif" | "cadangan" | "hampir_habis" | "kuota_habis" | "nonaktif";
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  daily_token_limit: number;
+  tokens_remaining: number;
+  remaining_pct: number;
+  requests: number;
+  daily_request_limit: number;
+  requests_remaining: number;
+  exhausted_until: string | null;
+  last_error: string | null;
+  last_used_at: string | null;
+}
+
+export interface FailoverEvent {
+  timestamp: string;
+  from_model: string;
+  to_model: string;
+  reason: string;
+}
+
+export interface ModelQuotaSnapshot {
+  date: string;
+  provider: string;
+  active_model: string;
+  total_tokens_used: number;
+  total_tokens_limit: number;
+  total_tokens_remaining: number;
+  total_remaining_pct: number;
+  total_requests_today: number;
+  bank_soal_total?: number;
+  bank_puzzles_sql_total?: number;
+  models: ModelQuotaItem[];
+  failover_events: FailoverEvent[];
+}
+
+export interface CompareModelQuestionItem {
+  urutan: number;
+  jawaban_utama: string;
+  jumlah_huruf: number;
+  jumlah_kata: number;
+  kesulitan: string;
+  kesulitan_skor: number;
+  petunjuk: string;
+  deskripsi_visual: string;
+  penjelasan: string;
+  rebus: RebusItem[];
+  duplikat_bank: boolean;
+  validasi: DraftValidation;
+  card_filename: string | null;
+  card_url: string | null;
+}
+
+export interface CompareModelResult {
+  model: string;
+  status: "berhasil" | "gagal";
+  error: string | null;
+  duration_sec: number;
+  usage: {
+    calls: number;
+    input_tokens: number;
+    output_tokens: number;
+    total_tokens: number;
+  };
+  quota_after: {
+    total_tokens: number;
+    daily_token_limit: number;
+    tokens_remaining: number;
+    remaining_pct: number;
+    status: string;
+  } | null;
+  generated_count: number;
+  valid_count: number;
+  duplicate_bank_count: number;
+  items: CompareModelQuestionItem[];
+}
+
+export interface CompareModelsResponse {
+  compare_id: string;
+  created_at: string;
+  paket_id: number;
+  paket_nama: string;
+  tema: string;
+  bahasa: string;
+  jumlah: number;
+  gaya_soal: string;
+  bank_soal_total: number;
+  results: CompareModelResult[];
+  screenshot_url: string;
+  quota_snapshot: ModelQuotaSnapshot;
+}

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from flask import Flask
 from sqlalchemy import inspect, text
 
 from backend.core.difficulty import DEFAULT_DIFFICULTY_WEIGHTS, DEFAULT_LEVEL_SCORES
+from backend.core.sql_importer import extract_answers_from_sql_file
 from backend.extensions import db
-from backend.models import Icon, Package, Setting, User
+from backend.models import ExistingQuestion, Icon, Package, Setting, User
 from backend.seeds.icons_seed import SEED_ICONS
 
 DEFAULT_SETTINGS: dict[str, object] = {
@@ -197,9 +200,45 @@ def _ensure_schema_columns() -> None:
     db.session.commit()
 
 
+def sync_puzzles_sql_bank(sql_path: Path | str | None = None) -> dict[str, int]:
+    """Sinkronkan seluruh jawaban dari puzzles.sql ke tabel existing_questions (idempoten)."""
+    path = Path(sql_path) if sql_path else Path(__file__).resolve().parents[2] / "puzzles.sql"
+    if not path.exists():
+        return {"diimpor": 0, "dilewati": 0, "total_sql": 0}
+
+    extracted = extract_answers_from_sql_file(path)
+    if not extracted:
+        return {"diimpor": 0, "dilewati": 0, "total_sql": 0}
+
+    existing_norms = {
+        row[0] for row in db.session.query(ExistingQuestion.jawaban_norm).all()
+    }
+    imported = 0
+    skipped = 0
+    for item in extracted:
+        norm = item["jawaban_norm"]
+        if norm in existing_norms:
+            skipped += 1
+            continue
+        db.session.add(
+            ExistingQuestion(
+                jawaban=item["jawaban"],
+                jawaban_norm=norm,
+                paket_id=None,
+                sumber="puzzles_sql",
+            )
+        )
+        existing_norms.add(norm)
+        imported += 1
+
+    if imported:
+        db.session.commit()
+    return {"diimpor": imported, "dilewati": skipped, "total_sql": len(extracted)}
+
+
 def seed_all(app: Flask) -> dict[str, int]:
     """Buat seluruh tabel (jika belum ada) dan masukkan seed idempoten."""
-    counts = {"users": 0, "packages": 0, "icons": 0, "settings": 0}
+    counts = {"users": 0, "packages": 0, "icons": 0, "settings": 0, "puzzles_sql": 0}
 
     with app.app_context():
         db.create_all()
@@ -245,6 +284,12 @@ def seed_all(app: Flask) -> dict[str, int]:
                     existing_ic.deskripsi_netral_en = icon_data["deskripsi_netral_en"]
 
         db.session.commit()
+
+        # 5. Sinkronisasi otomatis bank soal dari puzzles.sql (anti-duplikat)
+        if app.config.get("AUTO_SYNC_PUZZLES_SQL", True):
+            sql_file = app.config.get("PUZZLES_SQL_PATH")
+            sync_res = sync_puzzles_sql_bank(sql_file)
+            counts["puzzles_sql"] = sync_res["diimpor"]
 
     return counts
 

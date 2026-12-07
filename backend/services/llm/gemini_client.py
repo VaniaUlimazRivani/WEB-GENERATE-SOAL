@@ -13,6 +13,11 @@ from PIL import Image
 
 from backend.core.image_renderer import remove_solid_white_background
 from backend.services.llm.base import LLMError, LLMProvider
+from backend.services.llm.quota_tracker import (
+    mark_model_exhausted,
+    record_failover_event,
+    record_model_usage,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +67,7 @@ class GeminiProvider(LLMProvider):
         fallback_models: list[str] | tuple[str, ...] | None = None,
         illustration_models: list[str] | tuple[str, ...] | None = None,
         enable_native_image_gen: bool = False,
+        allow_failover: bool = True,
     ) -> None:
         super().__init__()
         if not api_key:
@@ -74,16 +80,20 @@ class GeminiProvider(LLMProvider):
         self.model_name = model
         self.timeout = timeout
         self.enable_native_image_gen = bool(enable_native_image_gen)
+        self.allow_failover = bool(allow_failover)
         candidates = (
             list(fallback_models)
             if fallback_models is not None
             else list(self.DEFAULT_FALLBACK_MODELS)
         )
         self.candidate_models: list[str] = []
-        for candidate in [model, *candidates]:
-            clean = candidate.strip()
-            if clean and clean not in self.candidate_models:
-                self.candidate_models.append(clean)
+        if self.allow_failover:
+            for candidate in [model, *candidates]:
+                clean = candidate.strip()
+                if clean and clean not in self.candidate_models:
+                    self.candidate_models.append(clean)
+        else:
+            self.candidate_models = [model.strip()]
 
         illus_source = (
             list(illustration_models)
@@ -91,10 +101,13 @@ class GeminiProvider(LLMProvider):
             else list(self.DEFAULT_ILLUSTRATION_MODELS)
         )
         self.illustration_models: list[str] = []
-        for candidate in [*illus_source, *self.candidate_models]:
-            clean = candidate.strip()
-            if clean and clean not in self.illustration_models:
-                self.illustration_models.append(clean)
+        if self.allow_failover:
+            for candidate in [*illus_source, *self.candidate_models]:
+                clean = candidate.strip()
+                if clean and clean not in self.illustration_models:
+                    self.illustration_models.append(clean)
+        else:
+            self.illustration_models = [model.strip()]
 
     def _generate_raster_cartoon_png(
         self,
@@ -273,11 +286,7 @@ class GeminiProvider(LLMProvider):
                     )
                     break
 
-                if (
-                    resp.status_code == 400
-                    and use_thinking_config
-                    and "thinking" in resp.text.lower()
-                ):
+                if resp.status_code == 400 and use_thinking_config:
                     use_thinking_config = False
                     try:
                         resp = requests.post(
@@ -302,16 +311,42 @@ class GeminiProvider(LLMProvider):
                     last_error_msg = (
                         f"Gemini API ({active_model}) mengembalikan HTTP {resp.status_code}: {detail}"
                     )
+                    next_model = (
+                        active_candidates[idx + 1]
+                        if idx + 1 < len(active_candidates)
+                        else None
+                    )
+                    # Jika 429 (kuota/rate limit habis), tandai model & langsung lanjut ke model Gemini berikutnya
+                    if resp.status_code == 429:
+                        mark_model_exhausted(
+                            active_model,
+                            reason=f"HTTP 429 Kuota/Rate-limit habis: {detail[:120]}",
+                            cooldown_minutes=60,
+                            next_model=next_model,
+                        )
+                        logger.warning(
+                            "Kuota Gemini %s habis (HTTP 429); otomatis beralih ke %s...",
+                            active_model,
+                            next_model or "(tidak ada cadangan)",
+                        )
+                        break
+
                     if retry + 1 < max_retries:
                         wait_sec = 2 * (retry + 1)
                         logger.warning(
-                            "Gemini %s sementara sibuk/rate-limit (HTTP %d), mencoba ulang dalam %d detik...",
+                            "Gemini %s sementara sibuk (HTTP %d), mencoba ulang dalam %d detik...",
                             active_model,
                             resp.status_code,
                             wait_sec,
                         )
                         time.sleep(wait_sec)
                         continue
+                    if next_model:
+                        record_failover_event(
+                            active_model,
+                            next_model,
+                            f"HTTP {resp.status_code} sementara tidak tersedia",
+                        )
                     logger.warning(
                         "Gemini %s masih mengembalikan HTTP %d; beralih ke model cadangan...",
                         active_model,
@@ -324,6 +359,13 @@ class GeminiProvider(LLMProvider):
                     last_error_msg = (
                         f"Gemini API ({active_model}) mengembalikan HTTP 404: {detail}"
                     )
+                    next_model = (
+                        active_candidates[idx + 1]
+                        if idx + 1 < len(active_candidates)
+                        else None
+                    )
+                    if next_model:
+                        record_failover_event(active_model, next_model, "HTTP 404 model tidak tersedia")
                     logger.warning(
                         "Model Gemini %s tidak tersedia (404); beralih ke model cadangan...",
                         active_model,
@@ -339,9 +381,11 @@ class GeminiProvider(LLMProvider):
                 body = resp.json()
                 self.model_name = active_model
                 usage = body.get("usageMetadata") or {}
-                self._record_usage(
-                    int(usage.get("promptTokenCount", 0) or 0),
-                    int(usage.get("candidatesTokenCount", 0) or 0),
+                in_tok = int(usage.get("promptTokenCount", 0) or 0)
+                out_tok = int(usage.get("candidatesTokenCount", 0) or 0)
+                self._record_usage(in_tok, out_tok)
+                record_model_usage(
+                    active_model, input_tokens=in_tok, output_tokens=out_tok
                 )
                 candidates = body.get("candidates") or []
                 if not candidates:

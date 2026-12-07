@@ -4,13 +4,15 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  Cpu,
+  Database,
   FileCheck2,
   LogOut,
   Settings,
   SlidersHorizontal,
 } from "lucide-react";
-import { fetchCurrentUser, logoutSession } from "@/lib/api";
-import type { User } from "@/lib/types";
+import { fetchCurrentUser, fetchModelsQuota, logoutSession } from "@/lib/api";
+import type { ModelQuotaSnapshot, User } from "@/lib/types";
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -21,6 +23,7 @@ export function AppShell({ children, activeJobId }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
+  const [quota, setQuota] = useState<ModelQuotaSnapshot | null>(null);
   const [checking, setChecking] = useState(true);
 
   useEffect(() => {
@@ -30,6 +33,11 @@ export function AppShell({ children, activeJobId }: AppShellProps) {
         if (active) {
           setUser(res.user);
           setChecking(false);
+          fetchModelsQuota()
+            .then((q) => {
+              if (active) setQuota(q);
+            })
+            .catch(() => null);
         }
       })
       .catch(() => {
@@ -41,7 +49,7 @@ export function AppShell({ children, activeJobId }: AppShellProps) {
     return () => {
       active = false;
     };
-  }, [router]);
+  }, [router, pathname]);
 
   async function handleLogout() {
     try {
@@ -69,6 +77,12 @@ export function AppShell({ children, activeJobId }: AppShellProps) {
       label: "3. Pengaturan & Ikon",
       icon: Settings,
       active: pathname.startsWith("/settings"),
+    },
+    {
+      href: "/models",
+      label: "4. Model AI & Compare",
+      icon: Cpu,
+      active: pathname.startsWith("/models"),
     },
   ];
 
@@ -140,15 +154,60 @@ export function AppShell({ children, activeJobId }: AppShellProps) {
           })}
         </nav>
 
-        <div className="hidden lg:block mt-9 p-4 border border-[#346052] rounded-[13px] text-[0.77rem] leading-relaxed">
-          <strong className="block text-white font-bold">
-            Ide → validasi → ekspor
-          </strong>
-          <p className="text-[#A4C4B5] mt-2">
-            Setiap jawaban, sel rebus 2×2, dan gambar 980×780 diperiksa sebelum
-            disetujui.
-          </p>
-        </div>
+        {quota ? (
+          <Link
+            href="/models"
+            className="hidden lg:block mt-6 p-3.5 border border-[#346052] bg-[#164A3F]/60 hover:bg-[#1A5649] rounded-[13px] text-[0.75rem] leading-relaxed transition-colors"
+            title="Klik untuk kelola Multi-Model Gemini, kuota token, & bandingkan model"
+          >
+            <div className="flex items-center justify-between gap-1">
+              <strong className="text-white font-bold flex items-center gap-1.5">
+                <Cpu className="h-3.5 w-3.5 text-studio-lime" aria-hidden="true" />
+                <span>Sisa Token AI</span>
+              </strong>
+              <span className="text-[0.68rem] font-bold text-studio-lime">
+                {quota.total_remaining_pct.toFixed(1)}%
+              </span>
+            </div>
+            <div className="mt-1.5 h-1.5 w-full rounded-full bg-[#0C2F27] overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all ${
+                  quota.total_remaining_pct > 30
+                    ? "bg-studio-lime"
+                    : quota.total_remaining_pct > 10
+                      ? "bg-amber-400"
+                      : "bg-rose-400"
+                }`}
+                style={{ width: `${Math.max(2, Math.min(100, quota.total_remaining_pct))}%` }}
+              />
+            </div>
+            <p className="text-[#C9DFD4] mt-1.5 text-[0.7rem]">
+              Aktif: <strong className="text-white">{quota.active_model}</strong>
+            </p>
+            <p className="text-[#A4C4B5] text-[0.68rem]">
+              Sisa {quota.total_tokens_remaining.toLocaleString("id-ID")} · Terpakai{" "}
+              {quota.total_tokens_used.toLocaleString("id-ID")}
+            </p>
+            {typeof quota.bank_soal_total === "number" && (
+              <p className="text-[#D7ED9C] mt-1.5 pt-1.5 border-t border-[#2D5B4E] flex items-center gap-1 text-[0.68rem] font-semibold">
+                <Database className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span>
+                  Anti-duplikat: {quota.bank_soal_total.toLocaleString("id-ID")} soal
+                </span>
+              </p>
+            )}
+          </Link>
+        ) : (
+          <div className="hidden lg:block mt-9 p-4 border border-[#346052] rounded-[13px] text-[0.77rem] leading-relaxed">
+            <strong className="block text-white font-bold">
+              Ide → validasi → ekspor
+            </strong>
+            <p className="text-[#A4C4B5] mt-2">
+              Setiap jawaban, sel rebus 2×2, dan gambar 980×780 diperiksa sebelum
+              disetujui.
+            </p>
+          </div>
+        )}
 
         <div className="hidden lg:flex mt-auto pt-7 px-2.5 flex-col gap-1 text-[0.8rem]">
           <strong className="text-white">{user.username}</strong>

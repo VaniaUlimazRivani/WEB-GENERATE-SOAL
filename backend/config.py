@@ -88,6 +88,14 @@ class Config:
         "FONT_POPPINS_BOLD_PATH",
         str(PROJECT_ROOT / "assets" / "fonts" / "Poppins-Bold.ttf"),
     )
+    PUZZLES_SQL_PATH = os.getenv(
+        "PUZZLES_SQL_PATH",
+        str(PROJECT_ROOT / "puzzles.sql"),
+    )
+    AUTO_SYNC_PUZZLES_SQL = (
+        os.getenv("AUTO_SYNC_PUZZLES_SQL", "true").strip().lower()
+        in ("1", "true", "yes")
+    )
 
     # Batas laju (rate limiting) endpoint /api/generate
     GENERATE_RATE_LIMIT_MAX = int(os.getenv("GENERATE_RATE_LIMIT_MAX", "10"))
@@ -113,3 +121,4 @@ class TestConfig(Config):
     LLM_PROVIDER = "mock"
     ADMIN_CLIENT = "file"
     GENERATE_RATE_LIMIT_MAX = 0  # Nonaktifkan pada tes umum; diaktifkan eksplisit di tes rate limit
+    AUTO_SYNC_PUZZLES_SQL = False  # Nonaktifkan auto-sync puzzles.sql pada tes unit mock agar tidak bentrok dengan frasa mock

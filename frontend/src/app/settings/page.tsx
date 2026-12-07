@@ -7,6 +7,7 @@ import {
   Database,
   Palette,
   Plus,
+  RefreshCw,
   Save,
   Sliders,
   Sparkles,
@@ -21,6 +22,7 @@ import {
   fetchIcons,
   fetchSettings,
   importExistingQuestionsCsv,
+  syncPuzzlesSqlBank,
   updateSettings,
 } from "@/lib/api";
 import type {
@@ -65,6 +67,10 @@ export default function SettingsPage() {
   const [icons, setIcons] = useState<IconItem[]>([]);
   const [settings, setSettings] = useState<RuntimeSettings | null>(null);
   const [existingQuestions, setExistingQuestions] = useState<ExistingQuestionItem[]>([]);
+  const [existingTotal, setExistingTotal] = useState(0);
+  const [existingSumberCounts, setExistingSumberCounts] = useState<Record<string, number>>({});
+  const [puzzlesSqlAvailable, setPuzzlesSqlAvailable] = useState(false);
+  const [existingSearch, setExistingSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -86,11 +92,14 @@ export default function SettingsPage() {
       const [iconsRes, settingsRes, existingRes] = await Promise.all([
         fetchIcons(),
         fetchSettings(),
-        fetchExistingQuestions(),
+        fetchExistingQuestions(undefined, 300),
       ]);
       setIcons(iconsRes.icons || []);
       setSettings(settingsRes.settings);
       setExistingQuestions(existingRes.existing_questions || []);
+      setExistingTotal(existingRes.total ?? (existingRes.existing_questions || []).length);
+      setExistingSumberCounts(existingRes.sumber_counts || {});
+      setPuzzlesSqlAvailable(Boolean(existingRes.puzzles_sql_available));
     } catch (err) {
       showFeedback(
         "error",
@@ -176,7 +185,7 @@ export default function SettingsPage() {
   async function handleImportCsv(e: React.FormEvent) {
     e.preventDefault();
     if (!csvFile && !csvText.trim()) {
-      showFeedback("error", "Pilih berkas CSV atau tempel teks CSV terlebih dahulu.");
+      showFeedback("error", "Pilih berkas CSV/SQL atau tempel teks terlebih dahulu.");
       return;
     }
     setSaving(true);
@@ -184,7 +193,7 @@ export default function SettingsPage() {
       const res = await importExistingQuestionsCsv(csvFile || csvText);
       showFeedback(
         "success",
-        `Impor selesai: ${res.diimpor} soal ditambahkan, ${res.dilewati} dilewati (kosong/duplikat).`
+        `Impor ${(res.format || "csv").toUpperCase()} selesai: ${res.diimpor} soal ditambahkan, ${res.dilewati} dilewati (duplikat/kosong). Total bank: ${res.total_bank ?? existingTotal}.`
       );
       setCsvText("");
       setCsvFile(null);
@@ -192,10 +201,40 @@ export default function SettingsPage() {
     } catch (err) {
       showFeedback(
         "error",
-        err instanceof ApiError ? err.message : "Gagal mengimpor CSV soal eksisting."
+        err instanceof ApiError ? err.message : "Gagal mengimpor berkas soal eksisting."
       );
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleSyncPuzzlesSql() {
+    setSaving(true);
+    try {
+      const res = await syncPuzzlesSqlBank();
+      showFeedback(
+        "success",
+        `Sinkronisasi ${res.file} selesai: ${res.diimpor} soal baru masuk, ${res.dilewati} sudah ada. Total bank anti-duplikat: ${res.total_bank.toLocaleString("id-ID")} soal.`
+      );
+      await loadAll();
+    } catch (err) {
+      showFeedback(
+        "error",
+        err instanceof ApiError ? err.message : "Gagal menyinkronkan puzzles.sql."
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleSearchExisting(q: string) {
+    setExistingSearch(q);
+    try {
+      const res = await fetchExistingQuestions(q, 300);
+      setExistingQuestions(res.existing_questions || []);
+      setExistingTotal(res.total ?? (res.existing_questions || []).length);
+    } catch {
+      // Abaikan error sementara saat mengetik
     }
   }
 
@@ -213,7 +252,7 @@ export default function SettingsPage() {
     { id: "ikon", label: `Katalog Ikon (${icons.length})`, icon: Sparkles },
     { id: "bobot", label: "Bobot Skor & Mode Netral", icon: Sliders },
     { id: "pastel", label: "Warna Pastel Kartu", icon: Palette },
-    { id: "impor", label: `Soal Eksisting (${existingQuestions.length})`, icon: Database },
+    { id: "impor", label: `Soal Eksisting (${existingTotal.toLocaleString("id-ID")})`, icon: Database },
   ];
 
   return (
@@ -618,7 +657,7 @@ export default function SettingsPage() {
               </div>
             )}
 
-            {/* Tab 4: Impor Soal Eksisting CSV */}
+            {/* Tab 4: Impor Soal Eksisting CSV / puzzles.sql */}
             {activeTab === "impor" && (
               <div
                 role="tabpanel"
@@ -626,18 +665,43 @@ export default function SettingsPage() {
                 aria-labelledby="tab-impor"
                 className="space-y-6"
               >
+                <div className="rounded-xl border border-[#DCE6CF] bg-studio-banner/60 p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-bold text-[#103D34]">
+                      Bank Soal Anti-Duplikat Aktif: {existingTotal.toLocaleString("id-ID")} soal
+                    </h2>
+                    <p className="text-xs text-[#345541] mt-0.5">
+                      Sumber tercatat:{" "}
+                      {Object.entries(existingSumberCounts)
+                        .map(([k, v]) => `${k} (${v.toLocaleString("id-ID")})`)
+                        .join(" · ") || "belum ada"}
+                      . Seluruh jawaban di daftar ini otomatis diblokir saat AI membuat soal baru maupun saat buat ulang soal.
+                    </p>
+                  </div>
+                  {puzzlesSqlAvailable && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={handleSyncPuzzlesSql}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#103D34] px-4 py-2 text-xs font-bold text-white hover:bg-[#0B2C25] disabled:opacity-50"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5 text-studio-lime" aria-hidden="true" />
+                      <span>Sinkronkan puzzles.sql</span>
+                    </button>
+                  )}
+                </div>
+
                 <form
                   onSubmit={handleImportCsv}
                   className="space-y-4 max-w-2xl rounded-xl border border-slate-200 bg-slate-50 p-5"
                 >
                   <h2 className="text-base font-bold text-brand-navy">
-                    Impor Daftar Soal yang Sudah Ada (CSV)
+                    Impor Bank Soal yang Sudah Ada (SQL / CSV)
                   </h2>
                   <p className="text-xs text-slate-600 leading-relaxed">
-                    Daftar ini dipakai validator untuk menolak soal duplikat (tidak
-                    membedakan huruf besar/kecil, spasi, maupun tanda hubung).
-                    Kolom CSV minimal memiliki header <code>jawaban</code> atau{" "}
-                    <code>jawaban_utama</code>.
+                    Mendukung langsung berkas dump <code>puzzles.sql</code> maupun
+                    CSV (header <code>jawaban</code> / <code>jawaban_utama</code>).
+                    Pengecekan duplikat mengabaikan huruf besar/kecil, spasi, dan tanda hubung.
                   </p>
 
                   <div>
@@ -645,12 +709,12 @@ export default function SettingsPage() {
                       htmlFor="upload-csv"
                       className="block text-xs font-semibold text-slate-700 mb-1"
                     >
-                      Unggah Berkas CSV
+                      Unggah Berkas SQL (puzzles.sql) atau CSV
                     </label>
                     <input
                       id="upload-csv"
                       type="file"
-                      accept=".csv,text/csv"
+                      accept=".sql,.csv,text/csv,application/sql,text/plain"
                       onChange={(e) => setCsvFile(e.target.files?.[0] || null)}
                       className="block w-full text-sm text-slate-700 file:mr-3 file:rounded-lg file:border-0 file:bg-brand-navy file:px-3.5 file:py-2 file:text-xs file:font-semibold file:text-white hover:file:bg-brand-navy-dark"
                     />
@@ -683,16 +747,25 @@ export default function SettingsPage() {
                   </button>
                 </form>
 
-                <div className="space-y-2">
-                  <h3 className="text-sm font-bold text-brand-ink">
-                    Daftar Soal Eksisting ({existingQuestions.length})
-                  </h3>
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-brand-ink">
+                      Daftar Soal Eksisting (menampilkan {existingQuestions.length} dari {existingTotal.toLocaleString("id-ID")})
+                    </h3>
+                    <input
+                      type="search"
+                      value={existingSearch}
+                      onChange={(e) => handleSearchExisting(e.target.value)}
+                      placeholder="Cari jawaban di bank soal puzzles.sql..."
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs w-64"
+                    />
+                  </div>
                   {existingQuestions.length === 0 ? (
                     <p className="text-xs text-slate-500">
-                      Belum ada soal eksisting yang tercatat.
+                      Belum ada soal eksisting yang cocok.
                     </p>
                   ) : (
-                    <div className="max-h-72 overflow-y-auto rounded-xl border border-slate-200">
+                    <div className="max-h-80 overflow-y-auto rounded-xl border border-slate-200">
                       <table className="min-w-full text-left text-xs">
                         <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0">
                           <tr>
