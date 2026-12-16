@@ -18,6 +18,7 @@ class Icon(db.Model):
     deskripsi_netral = db.Column(db.Text, nullable=False)
     deskripsi_netral_en = db.Column(db.Text, nullable=False, default="")
     tag = db.Column(db.JSON, nullable=False, default=list)
+    lisensi_meta = db.Column(db.JSON, nullable=True)
 
     def to_dict(self) -> dict:
         kata_utama = (self.kata_utama or self.nama_id or "").strip().lower()
@@ -32,4 +33,5 @@ class Icon(db.Model):
             "deskripsi_netral": self.deskripsi_netral,
             "deskripsi_netral_en": self.deskripsi_netral_en,
             "tag": self.tag or [],
+            "lisensi_meta": self.lisensi_meta,
         }

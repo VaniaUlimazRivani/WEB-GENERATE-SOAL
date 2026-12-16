@@ -1,47 +1,73 @@
 # Generator Soal Main Yuk! (AI Editor Studio)
 
-Alat bantu internal **AI Editor** untuk membuat, memvalidasi, merender gambar kartu soal (`980×780` PNG), menggambar ilustrasi kartun animasi 2D AI, membandingkan antar model Gemini, menyunting, dan mengekspor soal untuk game **Main Yuk! Kuis Tebak Gambar**.
+Alat bantu internal **AI Editor** untuk membuat, memvalidasi, merender gambar kartu soal (`980×780` PNG), menggambar ilustrasi kartun animasi 2D AI (siap ekspor PNG transparan `1024×1024`), membandingkan antar model Gemini, menyunting, dan mengekspor soal **100% siap impor** ke **Studio Konten / Web Admin Main Yuk!** (`mainyuk_dev`).
 
-Antarmuka disesuaikan dengan tema **Studio Konten Main Yuk!** (`mainyuk_dev`) agar konsisten dan siap diintegrasikan ke Web Admin Main Yuk! yang sedang live.
+Antarmuka dan alur kerja diselaraskan langsung dengan **Main Yuk! Studio Konten Live** (4 jenis konten, 6 kategori resmi *Main Langsung*, format *Impor soal*, aturan batch *Soal dari gambar*, dan *Pustaka ilustrasi*).
 
 ---
 
 ## Ringkasan Fitur Utama
 
-### 1. Generator Soal & Gaya Tebak Gambar Menantang
-- **12 Paket Resmi Terpisah per Bahasa**: 10 paket Bahasa Indonesia (`id`), 1 paket English (`en`), dan 1 paket Minangkabau (`min`), dilengkapi **deteksi otomatis lanjutan nomor Volume (`Vol. N`)** sesuai volume terakhir yang sudah terbit.
+### 1. 4 Jenis Target Konten Main Yuk! Live & Gaya Tebak Gambar Menantang
+- **4 Mode Target Konten Resmi CMS Live** di layar **`1. Generate Soal`** (`/`):
+  1. **Soal Solo (Paket / Volume)** *(bawaan)*: standar **2 Bab × 10 soal = 20 soal**, terpisah per 12 seri paket resmi (10 Indonesia `id`, 1 English `en`, 1 Minangkabau `min`) dengan **deteksi otomatis lanjutan nomor Volume (`Vol. N`)**.
+  2. **Soal Main Langsung**: dilengkapi pilihan **6 kategori resmi CMS Live** — `Tebak Kota` (`cities`), `Tebak Makanan` (`foods`), `Tebak Benda` (`objects`), `Tebak Ungkapan` (`expressions`), `Campuran` (`blend`), dan `Minang` (`culture`).
+  3. **Liga Mingguan**: otomatis menyesuaikan struktur **5 soal per edisi** (1 Bab, komposisi proporsional lintas level).
+  4. **Soal Arena (Duel 1v1 & Arena Grup)**: otomatis menghasilkan `stable_key` berformat **`cms_arena/...`** sesuai skema Arena CMS Live.
+- **Metadata Hak Gambar & Lisensi Batch (CMS Live)**: panel pengaturan `jenis_lisensi` (`original_inatechno`, `cc_by_4`, `public_domain`, `licensed_external`), `pemilik`, `sumber`, `url_bukti_lisensi`, dan `atribusi` yang ikut tersimpan pada setiap job dan masuk ke JSON ekspor.
 - **3 Mode Gaya Soal Rebus**:
   - **Campuran (Klasik + Menantang)** *(bawaan)*: memadukan variasi sel 2×2 klasik dan gaya menantang ala *Tebak Gambar* secara bergantian.
   - **Menantang (Tebak Gambar)**: memprioritaskan 3 ikon penuh, balon komik coret posisi (`_ _ ❌KU`, `❌U _ _ _ _`), dan balon tukar huruf langsung (`❌B = H`) tanpa tanda pemisah `+`.
   - **Klasik (2×2 Standar)**: ikon + balon coretan diagonal standar + sel huruf.
 - **Mode Campuran Bahasa (`ID + EN`)**: menggabungkan minimal 1 ikon berbahasa Inggris dan 1 ikon berbahasa Indonesia dalam 1 soal rebus dengan jawaban Bahasa Indonesia.
 - **Tanpa Pengulangan Ikon**: penyusun rebus (`rebus_solver.py`) melarang pengulangan `kode_hex` ikon di seluruh 20 soal dalam satu volume (termasuk saat *Buat Ulang* 1 soal).
-- **Tema Soal Opsional & Preset Prompt Catatan AI**: field tema opsional (otomatis mengikuti nama paket bila kosong) + 6 chip preset prompt siap klik.
+- **Tema Soal Opsional & Preset Prompt Catatan AI**: field tema opsional (otomatis mengikuti nama paket/kategori bila kosong) + 6 chip preset prompt siap klik.
 - **Tampilan Loading Ber-Timer**: menampilkan timer live (`00:01`), estimasi waktu, progress bar, dan 4 tahap proses saat generate berjalan.
 
-### 2. Multi-Model Gemini Auto-Failover & Monitor Sisa Kuota Token
+### 2. Navigasi Khusus & Koleksi Hasil Generate per Jenis Konten
+- **Sidebar Kiri Terpisah Jadi 2 Bagian Jelas** (mengikuti pola Studio Konten Main Yuk! Live):
+  - **RUANG KERJA**: `1. Generate Soal` (`/`), `2. Pengaturan & Ikon` (`/settings`), `3. Model AI & Compare` (`/models`).
+  - **HASIL GENERATE (KOLEKSI)**: pintu masuk terpisah beserta badge jumlah batch aktif untuk **`Semua Hasil`** (`/jobs`), **`Soal Solo (Volume)`** (`/jobs?jenis=paket_volume`), **`Main Langsung`** (`/jobs?jenis=main_langsung`), **`Liga Mingguan`** (`/jobs?jenis=liga_mingguan`), dan **`Soal Arena`** (`/jobs?jenis=soal_arena`).
+- **Halaman Koleksi Terkelompok & Mudah Dicari (`/jobs`)**:
+  - Tab 4 jenis konten + `Semua Hasil` dengan penghitung real-time.
+  - Tab **Soal Solo** otomatis mengelompokkan hasil per **Seri Paket → Vol. 1, Vol. 2, Vol. 3** (dapat di-toggle).
+  - Tab **Main Langsung** menampilkan sub-filter **6 kategori resmi** lengkap dengan jumlah batch masing-masing.
+  - Pencarian cepat (judul tema, nama paket, nomor volume, `#id`), filter **Bahasa** (`ID / EN / MIN`), filter **Seri Paket**, progres persetujuan (`Disetujui X / Y`), dan tanggal pembuatan.
+  - Tombol kembali di halaman detail draf (`/jobs/[id]`) otomatis mengarah kembali ke koleksi jenis soal yang sesuai.
+
+### 3. Ekspor 100% Siap Impor ke CMS Live (`Impor soal` & `Soal dari gambar`)
+- **Tombol 1-Klik `Salin JSON CMS` & Unduh `CMS JSON`** di footer halaman review draf (`/jobs/[id]`):
+  - Menghasilkan payload JSON skema `mainyuk_cms_import_v1` lengkap (`judul`, `slug`, `import_key`, `language`, `content_type`, `category_slug`, `license`, `puzzles[]` dengan `stable_key`/`cms_arena/...`, `difficulty: easy|medium|hard`, `primary_answer`, `accepted_answers`, `clue`, `hint`, `explanation`, `publication_status: "draft"`, `asset_filename`, `asset_sha256`, `rebus`) yang bisa langsung ditempel/diunggah ke menu **`Impor soal`** CMS Live.
+- **Ekspor `ZIP (JSON + PNG)` & `ZIP (CSV + PNG)` Siap Batch `Soal dari gambar`**:
+  - Otomatis menyertakan `soal_disetujui.json`/`.csv`, **`cms_import_ready.json`**, dan `ATTRIBUTION.txt`.
+  - Seluruh gambar kartu soal PNG (`980×780`) dipisah rapi per bab ke folder `images/bab_1/`, `images/bab_2/` — dan otomatis dipecah menjadi `images/bab_N_batch_2/` bila lebih dari 10 PNG agar 100% mematuhi aturan **maksimal 10 gambar per batch** di halaman **`Soal dari gambar`** CMS Live.
+
+### 4. Multi-Model Gemini Auto-Failover & Monitor Sisa Kuota Token
 - **Rantai Multi-Model Gemini Otomatis**: mendukung urutan banyak model (`gemini-3.1-flash-lite` → `gemini-3.5-flash-lite` → `gemini-2.5-flash-lite` → `gemini-3.5-flash` → `gemini-3.6-flash` → `gemini-flash-lite-latest`, plus tambah model custom).
 - **Auto-Failover Tanpa Henti**: jika model utama kehabisan kuota harian atau mengembalikan HTTP `429` (`RESOURCE_EXHAUSTED`) / `503` / `404`, sistem otomatis menandai model tersebut **Kuota Habis (Auto-Skip)**, mencatat riwayat failover, dan langsung melanjutkan ke model Gemini berikutnya di seluruh fitur editor AI (Generate Volume, Buat Ulang Soal, Gambar Kartun AI, dan Compare).
-- **Informasi Sisa Token Real-Time**: tampil di **Sidebar kiri**, halaman **`1. Atur Ketentuan`**, dan halaman **`4. Model AI & Compare`** — menampilkan model aktif saat ini, total token terpakai (`input` + `output`), **sisa kuota token & persentase (%)**, jumlah panggilan hari ini, serta kontrol ubah prioritas/batas kuota/reset harian.
+- **Informasi Sisa Token Real-Time**: tampil di **Sidebar kiri**, halaman **`1. Generate Soal`**, dan halaman **`3. Model AI & Compare`** — menampilkan model aktif saat ini, total token terpakai (`input` + `output`), **sisa kuota token & persentase (%)**, jumlah panggilan hari ini, serta kontrol ubah prioritas/batas kuota/reset harian.
 
-### 3. Compare & Screenshot (SS) Hasil Antar Model Gemini
-- Halaman **`4. Model AI & Compare`** (`/models`) memungkinkan editor memilih **2–4 model Gemini sekaligus** pada paket, tema, bahasa, dan bank soal `puzzles.sql` yang identik.
+### 5. Compare & Screenshot (SS) Hasil Antar Model Gemini
+- Halaman **`3. Model AI & Compare`** (`/models`) memungkinkan editor memilih **2–4 model Gemini sekaligus** pada paket, tema, bahasa, dan bank soal `puzzles.sql` yang identik.
 - Menampilkan perbandingan side-by-side: **waktu respon**, **token terpakai**, **sisa kuota token**, **jumlah lolos validasi**, **jumlah duplikat bank soal (`0`)**, dan **pratinjau gambar kartu soal PNG**.
 - Otomatis merender **Screenshot (SS) PNG side-by-side** yang dapat dilihat langsung dan diunduh 1 klik (`Unduh Screenshot (SS) PNG`).
 
 ![Perbandingan 3 Model Gemini Side-by-Side](docs/screenshots/compare_models_ss.png)
 
-### 4. Proteksi Anti-Duplikat Bank Soal `puzzles.sql` (1.190+ Soal)
+### 6. Proteksi Anti-Duplikat Bank Soal `puzzles.sql` (1.190+ Soal)
 - File dump bank soal [`puzzles.sql`](puzzles.sql) otomatis diparse (`backend/core/sql_importer.py`) dan disinkronkan ke tabel `existing_questions` saat startup (`AUTO_SYNC_PUZZLES_SQL=true`) — mengekstrak **1.190 jawaban unik** (`primary_answer` + `accepted_answers`).
 - Seluruh alur generate (**Generate Volume**, **Buat Ulang 1 Soal**, dan **Compare Antar Model**) memblokir keras setiap kandidat yang jawabannya (setelah normalisasi tanpa spasi/tanda baca/kapitalisasi) sudah ada di `puzzles.sql` atau draf lain.
-- Di menu **`3. Pengaturan & Ikon` → `Soal Eksisting`**, tersedia pencarian bank soal, tombol 1-klik **`Sinkronkan puzzles.sql`**, serta impor berkas **`.sql` maupun `.csv`**.
+- Di menu **`2. Pengaturan & Ikon` → `Soal Eksisting`**, tersedia pencarian bank soal, tombol 1-klik **`Sinkronkan puzzles.sql`**, serta impor berkas **`.sql` maupun `.csv`**.
 
-### 5. AI Menggambar Ilustrasi Kartun Animasi 2D & Katalog Ikon (130+ Ikon)
-- Di menu **`3. Pengaturan & Ikon` → `Katalog Ikon`**, AI dapat **menggambar sendiri ilustrasi kartun animasi 2D** (berlapis gradasi, *cel-shading*, kilap *highlight*, bayangan bawah lembut, garis tepi kartun `#2B1B17`, latar transparan) dengan pratinjau langsung di atas kanvas `#FDE5C9` dan tombol **Gambar Ulang Variasi**.
+### 7. AI Menggambar Ilustrasi Kartun 2D & Sinkronisasi `Pustaka Ilustrasi` (PNG 1024px + SHA-256)
+- Di menu **`2. Pengaturan & Ikon` → `Katalog Ikon`**, AI dapat **menggambar sendiri ilustrasi kartun animasi 2D** (berlapis gradasi, *cel-shading*, kilap *highlight*, bayangan bawah lembut, garis tepi kartun `#2B1B17`, latar transparan) dengan pratinjau langsung di atas kanvas `#FDE5C9` dan tombol **Gambar Ulang Variasi**.
+- **Siap Unggah ke `Pustaka Ilustrasi` CMS Live**:
+  - Tombol **`PNG`** di setiap baris tabel katalog mengekspor ikon menjadi **PNG transparan RGBA `1024×1024` (`< 2 MiB`)** lengkap dengan header **`X-Asset-Sha256`**.
+  - Setiap ikon menyimpan metadata **Lisensi & Provenance** (`jenis_lisensi`, `pemilik`, `sumber`, `url_bukti_lisensi`, `atribusi`, `prompt_sumber`) serta menampilkan badge lisensi dan cuplikan hash **`SHA-256`** otomatis.
 - Tersedia tombol 1-klik **`Kartun AI`** di setiap baris tabel katalog untuk mengubah ikon Twemoji lama menjadi ilustrasi kartun 2D, modal **Edit & Simpan** di tengah layar, cari Twemoji standar, serta unggah file `.svg` / `.png` custom.
 - **Pewarnaan Ikon Fleksibel**: mode bawaan **Warna Asli Objek** (sesuai warna alami benda/kartun) dengan opsi alih cepat ke **Gaya Merah 4 Warna** pada halaman review maupun pengaturan.
 
-### 6. Alur Review, Skor Seragam, Pindah Soal & Persetujuan Massal
+### 8. Alur Review, Skor Seragam, Pindah Soal & Persetujuan Massal
 - **Validator Deterministik 7 Aturan (Kode, bukan AI)**: verifikasi gabungan sel rebus = jawaban persis, batas huruf & jumlah kata, deteksi duplikat `puzzles.sql`, anti-kebocoran petunjuk & deskripsi visual netral, validasi varian, kuota ikon polos, dan batas ikon `ambigu`.
 - **Skor Seragam per Level & Penomoran Terkunci**:
   - Bawaan: `Mudah = 5`, `Sedang = 7`, `Sulit = 10` (1 Bab 10 soal: `4 Mudah + 4 Sedang + 2 Sulit = 68 poin`; 1 Volume 2 Bab = `136 poin`), dapat diubah di Pengaturan.
@@ -50,8 +76,7 @@ Antarmuka disesuaikan dengan tema **Studio Konten Main Yuk!** (`mainyuk_dev`) ag
   - Pindah urutan naik/turun (`↑`/`↓`) dalam 1 Bab.
   - Pindah antar Bab dalam Volume yang sama.
   - Tombol **`Pindah Paket / Vol`** pada tiap-tiap kartu soal untuk memindahkan soal yang salah kategori ke **Volume yang sudah ada** maupun **Volume baru di Jenis Paket lain** (gambar, nomor `#`, dan validasi kedua volume otomatis diperbarui).
-- **Tombol `Setujui Semua Soal`** di footer paling bawah halaman `2. Periksa Draf` untuk menyetujui seluruh soal valid sekaligus **tanpa menghilangkan tombol `Setujui` dan `Tolak`** di masing-masing kartu soal.
-- **Ekspor Lengkap**: `ZIP (JSON + PNG)`, `ZIP (CSV + PNG)`, `JSON`, `CSV`, serta tombol **`Kirim ke web admin`**.
+- **Tombol `Setujui Semua Soal`** di footer paling bawah halaman review draf (`/jobs/[id]`) untuk menyetujui seluruh soal valid sekaligus **tanpa menghilangkan tombol `Setujui` dan `Tolak`** di masing-masing kartu soal.
 
 ---
 
@@ -86,24 +111,26 @@ Antarmuka disesuaikan dengan tema **Studio Konten Main Yuk!** (`mainyuk_dev`) ag
 │   │   ├── image_renderer.py       # Renderer kartu 980x780 PNG (warna asli, merah 4 warna, kartun)
 │   │   ├── sql_importer.py         # Parser aman dump puzzles.sql
 │   │   └── rate_limiter.py         # Pembatas laju /api/generate
-│   ├── models/                     # users, packages, existing_questions, icons,
-│   │                               # generation_jobs, drafts, settings
+│   ├── models/                     # users, packages, existing_questions, icons (+lisensi_meta),
+│   │                               # generation_jobs (+jenis_konten, kategori_slug, lisensi_meta),
+│   │                               # drafts, settings
 │   ├── routes/
 │   │   ├── auth.py                 # /api/auth/login, /api/auth/me
 │   │   ├── packages.py             # /api/packages (otomatis hitung next_volume)
-│   │   ├── jobs.py                 # /api/generate, /api/jobs/*, approve-all, rerender, export, send-to-admin
+│   │   ├── jobs.py                 # /api/content-modes, /api/generate, /api/jobs (filter & counts),
+│   │   │                           # cms-import-json, approve-all, rerender, export, send-to-admin
 │   │   ├── drafts.py               # /api/drafts/* (edit, regenerate, approve, reject, move, image)
-│   │   ├── icons.py                # /api/icons/* (CRUD, generate kartun AI, 1-klik illustrate, /image)
+│   │   ├── icons.py                # /api/icons/* (CRUD, kartun AI, illustrate, /export-png 1024px + SHA-256)
 │   │   ├── existing_questions.py   # /api/existing-questions/* (cari, impor CSV/SQL, sync puzzles.sql)
 │   │   ├── models.py               # /api/models/* (quota, config, reset, compare, screenshot)
 │   │   └── settings.py             # /api/settings
-│   ├── seeds/                      # seed_db.py (auto-sync puzzles.sql) & icons_seed.py (130 ikon)
+│   ├── seeds/                      # seed_db.py (auto-migrasi kolom & auto-sync puzzles.sql) & icons_seed.py
 │   ├── services/
-│   │   ├── generator_service.py    # Orkestrasi generate volume, regenerate, pindah soal, approve-all
+│   │   ├── generator_service.py    # Orkestrasi 4 mode konten, CMS Live JSON, ZIP per-bab 10 PNG, approve-all
 │   │   ├── compare_service.py      # Eksekusi compare 2-4 model Gemini & render SS PNG
 │   │   ├── llm/                    # base, gemini_client, quota_tracker, anthropic_client, mock_client, factory
 │   │   └── admin/                  # FileAdminClient & HttpAdminClient
-│   └── tests/                      # 51 tes otomatis pytest
+│   └── tests/                      # 53 tes otomatis pytest (termasuk test_cms_live_alignment.py)
 └── frontend/
     ├── .env.example
     ├── vercel.json
@@ -111,14 +138,14 @@ Antarmuka disesuaikan dengan tema **Studio Konten Main Yuk!** (`mainyuk_dev`) ag
     └── src/
         ├── app/
         │   ├── login/page.tsx      # Layar Masuk Studio Konten
-        │   ├── page.tsx            # 1. Atur Ketentuan + ringkasan sisa token & puzzles.sql
-        │   ├── jobs/page.tsx       # Riwayat Volume / Koleksi Soal
-        │   ├── jobs/[id]/page.tsx  # 2. Periksa Draf (edit, rebus, pindah paket/vol, setujui semua, ekspor)
-        │   ├── settings/page.tsx   # 3. Pengaturan, Katalog Ikon Kartun AI, Skor & Bank puzzles.sql
-        │   ├── models/page.tsx     # 4. Model AI, Sisa Kuota Token & Compare + SS PNG
+        │   ├── page.tsx            # 1. Generate Soal (4 target konten, 6 kategori, lisensi, sisa token)
+        │   ├── jobs/page.tsx       # Koleksi Hasil Generate (tab 4 jenis, kelompok per seri/kategori, filter)
+        │   ├── jobs/[id]/page.tsx  # Periksa Draf (edit, rebus, pindah paket/vol, setujui semua, Salin JSON CMS, ZIP)
+        │   ├── settings/page.tsx   # 2. Pengaturan, Katalog Ikon Kartun AI (PNG 1024px & lisensi), Bank puzzles.sql
+        │   ├── models/page.tsx     # 3. Model AI, Sisa Kuota Token & Compare + SS PNG
         │   ├── attribution/page.tsx
         │   └── api/                # Next.js proxy (/api/session/* & /api/backend/* no-store)
-        ├── components/             # AppShell, GenerateForm, DraftCard, ManualRebusEditor,
+        ├── components/             # AppShell (2-bagian sidebar), GenerateForm, DraftCard, ManualRebusEditor,
         │                           # IconCatalogManager, RebusCardPreview, ValidatorBadge
         └── lib/                    # api.ts, types.ts, composition.ts, server-backend.ts
 ```
@@ -161,23 +188,29 @@ Buka **`http://localhost:3000`** di browser.
 
 ---
 
-## Panduan Alur Demo AI Editor (Siap Presentasi untuk Siswa SMK)
+## Panduan Alur Demo AI Editor (Siap Presentasi untuk Siswa SMK & Tim Admin)
 
-Gunakan urutan 5 langkah berikut (~10 menit) agar seluruh kemampuan AI Editor terlihat jelas:
+Gunakan urutan 6 langkah berikut (~10–12 menit) agar seluruh kemampuan AI Editor & kesesuaiannya dengan CMS Main Yuk! Live terlihat jelas:
 
-1. **Login & Cek Dashboard (`1. Atur Ketentuan`)**
+1. **Login & Cek Dashboard (`1. Generate Soal`)**
    - Masuk dengan akun `admin` / `admin123`.
-   - Tunjukkan panel **Multi-Model Gemini Aktif**, **Sisa Kuota Token Hari Ini**, dan **Proteksi Anti-Duplikat `puzzles.sql` (1.190+ soal)** di sidebar maupun bagian atas form.
-2. **Generate Soal Otomatis**
-   - Pilih salah satu paket (mis. *Tebak Makanan dan Hewan* — `Vol.` otomatis terisi lanjutan), pilih gaya **Campuran (Klasik + Menantang)**, klik salah satu chip **Catatan AI**, lalu klik **Buat Draf Soal**.
+   - Tunjukkan panel **Multi-Model Gemini Aktif**, **Sisa Kuota Token Hari Ini**, **Proteksi Anti-Duplikat `puzzles.sql` (1.190+ soal)**, serta **Sidebar Kiri** yang sudah dipisah menjadi **RUANG KERJA** dan **HASIL GENERATE** (Soal Solo, Main Langsung, Liga Mingguan, Soal Arena).
+2. **Generate 4 Jenis Target Konten Main Yuk! Live**
+   - Tunjukkan pilihan **4 Target Konten** (*Soal Solo 20 soal*, *Main Langsung 6 kategori*, *Liga Mingguan 5 soal*, *Soal Arena*) + panel **Hak Gambar & Lisensi CMS Live**.
+   - Pilih salah satu mode (mis. *Soal Solo — Tebak Makanan dan Hewan* dengan nomor `Vol.` otomatis lanjut, atau *Liga Mingguan 5 soal*), pilih gaya **Campuran Menantang**, klik chip **Catatan AI**, lalu klik **Generate Soal**.
    - Tunjukkan indikator loading real-time (timer berjalan, estimasi waktu, dan 4 tahap proses).
-3. **Review, Edit, Pindah Soal & Persetujuan (`2. Periksa Draf`)**
+3. **Navigasi Koleksi Hasil Generate per Jenis (`/jobs`)**
+   - Klik menu **Soal Solo (Volume)**, **Main Langsung**, **Liga Mingguan**, atau **Soal Arena** di sidebar kiri.
+   - Tunjukkan bahwa hasil generate tidak tercampur — sudah terkelompok rapi per **Seri Paket → Vol. 1, Vol. 2** atau **6 Kategori Main Langsung**, lengkap dengan progres persetujuan, pencarian, dan filter bahasa.
+4. **Review, Pindah Soal, Setujui Semua & Ekspor CMS Live (`/jobs/[id]`)**
    - Tunjukkan hasil kartu PNG `980×780` (balon `_ _ ❌` dan `❌B = H`, warna alami, tanpa pengulangan ikon, urutan `Mudah → Sedang → Sulit` bernomor `#1..#10`, total skor per Bab).
-   - Coba **Ubah Rebus** / **Buat Ulang** 1 soal (tunjukkan nomor `#` tetap terkunci), coba tombol **`Pindah Paket / Vol`** pada 1 soal, lalu klik **`Setujui Semua Soal`** di footer bawah dan unduh **ZIP (JSON + PNG)**.
-4. **AI Menggambar Kartun Animasi 2D (`3. Pengaturan & Ikon`)**
-   - Buka tab **Katalog Ikon** → klik **`Gambar Kartun AI / Tambah Ikon`**, ketik benda khas Indonesia (mis. `becak`, `udang lucu`, atau `mangkok bakso`) → klik **`Gambar Kartun AI`** → tunjukkan pratinjau ilustrasi kartun 2D yang digambar AI dari nol.
-   - Tunjukkan juga tab **`Soal Eksisting`** berisi 1.190+ bank soal `puzzles.sql` dengan pencarian cepat.
-5. **Multi-Model, Sisa Token & Compare + SS (`4. Model AI & Compare`)**
+   - Coba **Ubah Rebus** / **Buat Ulang** 1 soal (nomor `#` tetap terkunci), coba tombol **`Pindah Paket / Vol`**, lalu klik **`Setujui Semua Soal`** di footer bawah.
+   - Klik **`Salin JSON CMS`** (siap tempel ke menu *Impor soal* CMS Live) dan unduh **`ZIP (JSON + PNG)`** (berisi `cms_import_ready.json` + folder `images/bab_1/`, `images/bab_2/` maks 10 PNG/batch untuk *Soal dari gambar*).
+5. **AI Menggambar Kartun 2D & Ekspor `Pustaka Ilustrasi` (`2. Pengaturan & Ikon`)**
+   - Buka tab **Katalog Ikon** → klik **`Gambar Kartun AI / Tambah Ikon`**, ketik benda khas Indonesia (mis. `becak`, `udang lucu`, atau `mangkok bakso`) → klik **`Gambar Kartun AI`** → tunjukkan pratinjau kartun 2D + metadata **Lisensi & Provenance** yang terisi otomatis.
+   - Klik tombol **`PNG`** pada baris ikon untuk mengunduh **PNG transparan `1024×1024` (`< 2 MiB`)** beserta hash **`SHA-256`** yang siap diunggah ke *Pustaka Ilustrasi* CMS Live.
+   - Tunjukkan tab **`Soal Eksisting`** berisi 1.190+ bank soal `puzzles.sql` dengan pencarian cepat.
+6. **Multi-Model, Sisa Token & Compare + SS (`3. Model AI & Compare`)**
    - Tunjukkan tabel urutan prioritas model Gemini & sisa token masing-masing model.
    - Pindah ke tab **Compare & SS Hasil Antar Model**, pilih 2–3 model (`gemini-3.1-flash-lite`, `gemini-3.5-flash-lite`, `gemini-3.5-flash`), klik **`Bandingkan & Buat SS Perbandingan`**, lalu klik **`Unduh Screenshot (SS) PNG`**.
 
@@ -190,22 +223,26 @@ Seluruh endpoint selain `/api/health` dan `/api/auth/login` dilindungi JWT Beare
 | Kategori | Method & Endpoint | Fungsi |
 |---|---|---|
 | **Auth** | `POST /api/auth/login`, `GET /api/auth/me` | Login admin & cek sesi |
-| **Paket** | `GET /api/packages` | Daftar 12 paket + deteksi otomatis `next_volume` |
-| **Generate & Job** | `POST /api/generate` | Generate 1 volume (multi-bab, multi-model, anti-duplikat) |
-| | `GET /api/jobs`, `GET /api/jobs/<id>` | Daftar riwayat volume & detail job beserta seluruh draf |
-| | `POST /api/jobs/<id>/approve-all` | Setujui sekaligus seluruh soal valid pada 1 volume |
+| **Paket & Mode** | `GET /api/packages` | Daftar 12 paket + deteksi otomatis `next_volume` |
+| | `GET /api/content-modes` | Daftar 4 target konten CMS Live & 6 kategori resmi *Main Langsung* |
+| **Generate & Job** | `POST /api/generate` | Generate soal (4 mode konten, multi-bab, lisensi, multi-model, anti-duplikat) |
+| | `GET /api/jobs?jenis_konten=&kategori_slug=&bahasa=&paket_id=` | Daftar koleksi hasil generate + `counts_by_jenis` & `jumlah_disetujui` |
+| | `GET /api/jobs/<id>` | Detail job beserta seluruh draf & ringkasan komposisi per bab |
+| | `POST /api/jobs/<id>/approve-all` | Setujui sekaligus seluruh soal valid pada 1 volume/batch |
 | | `POST /api/jobs/<id>/rerender-images` | Render ulang semua gambar (warna asli / gaya merah 4 warna) |
-| | `GET /api/jobs/<id>/export?format=zip_json\|zip_csv\|json\|csv` | Ekspor soal disetujui + gambar PNG + `ATTRIBUTION.txt` |
+| | `GET /api/jobs/<id>/cms-import-json` | Payload JSON 100% siap tempel ke menu *Impor soal* CMS Live |
+| | `GET /api/jobs/<id>/export?format=cms_json\|zip_json\|zip_csv\|json\|csv` | Ekspor CMS JSON, ZIP (`cms_import_ready.json` + PNG per bab maks 10/batch), JSON, atau CSV |
 | | `POST /api/jobs/<id>/send-to-admin` | Kirim soal disetujui ke adapter Web Admin (`file`/`http`) |
 | **Draf Soal** | `PATCH /api/drafts/<id>` | Edit teks, tingkat kesulitan, atau susunan rebus manual |
 | | `POST /api/drafts/<id>/regenerate` | Buat ulang 1 soal (nomor `#` & level terkunci, ikon unik) |
 | | `POST /api/drafts/<id>/approve`, `/reject` | Setujui / tolak per soal |
 | | `POST /api/drafts/<id>/move` | Pindah urutan (`up`/`down`), pindah Bab, atau **pindah ke Volume/Paket lain** |
 | | `GET /api/drafts/<id>/image` | Ambil/unduh PNG kartu soal `980×780` |
-| **Katalog Ikon** | `GET/POST /api/icons`, `PATCH/DELETE /api/icons/<id>` | Kelola katalog ikon (termasuk simpan SVG/PNG custom) |
-| | `POST /api/icons/generate` | AI menggambar ilustrasi kartun animasi 2D atau cari Twemoji |
+| **Katalog Ikon** | `GET/POST /api/icons`, `PATCH/DELETE /api/icons/<id>` | Kelola katalog ikon (SVG/PNG custom, `lisensi_meta`, dan `sha256`) |
+| | `POST /api/icons/generate` | AI menggambar ilustrasi kartun animasi 2D atau cari Twemoji + auto-isi provenance |
 | | `POST /api/icons/<id>/illustrate` | 1-klik ubah ikon lama menjadi ilustrasi kartun animasi 2D AI |
 | | `GET /api/icons/<kode_hex>/image` | Sajikan aset gambar ikon (PNG/SVG) |
+| | `GET /api/icons/<kode_hex>/export-png?size=1024` | Ekspor PNG transparan RGBA `1024×1024` (`< 2 MiB`) + header `X-Asset-Sha256` untuk *Pustaka Ilustrasi* |
 | **Bank Soal** | `GET /api/existing-questions?q=&limit=` | Cari & lihat bank soal anti-duplikat (`puzzles.sql` + admin) |
 | | `POST /api/existing-questions/sync-puzzles-sql` | Sinkronisasi ulang berkas `puzzles.sql` |
 | | `POST /api/existing-questions/import` | Impor bank soal dari berkas `.sql` maupun `.csv` |
@@ -219,11 +256,11 @@ Seluruh endpoint selain `/api/health` dan `/api/auth/login` dilindungi JWT Beare
 
 ## Cara Menjalankan Pengujian Otomatis
 
-1. **Backend (`pytest` — 51 tes lulus)** — dari root proyek:
+1. **Backend (`pytest` — 53 tes lulus)** — dari root proyek:
    ```powershell
    python -m pytest -q
    ```
-2. **Frontend Komponen (`vitest` — 15 tes lulus)** — dari root proyek:
+2. **Frontend Komponen (`vitest` — 16 tes lulus)** — dari root proyek:
    ```powershell
    npm --prefix frontend test
    ```
@@ -271,15 +308,17 @@ Seluruh endpoint selain `/api/health` dan `/api/auth/login` dilindungi JWT Beare
 
 ## Panduan Integrasi ke Web Admin Main Yuk! (Live)
 
-Tersedia **2 jalur integrasi** yang siap dipilih saat menggabungkan generator ini ke Web Admin Main Yuk! (Laravel PHP di `mainyuk_dev`):
+Tersedia **3 jalur langsung** yang siap dipakai saat menggabungkan AI Editor Studio ke Web Admin Main Yuk! (`mainyuk_dev`):
 
-1. **Integrasi Langsung via Ekspor / Impor (Tanpa Ubah Kode Web Admin)**:
-   - Editor menyetujui soal di `2. Periksa Draf` → unduh **`ZIP (JSON + PNG)`** atau **`ZIP (CSV + PNG)`**.
-   - Setiap item JSON sudah memuat `jawaban_utama`, `varian_jawaban`, `kesulitan`, `kesulitan_skor`, `petunjuk`, `deskripsi_visual`, `penjelasan`, `rebus`, `gambar` (nama file PNG `980×780` di folder `images/`), serta `ATTRIBUTION.txt`.
-2. **Integrasi API Langsung (`HttpAdminClient` / Microservice Flask)**:
-   - **Opsi A (Push dari Generator ke Laravel)**: setel `ADMIN_CLIENT=http`, isi `ADMIN_API_BASE_URL` & `ADMIN_API_TOKEN` di `.env`, lalu sesuaikan pemetaan payload di [`backend/services/admin/http_client.py`](backend/services/admin/http_client.py) sesuai endpoint live Web Admin Main Yuk! (`get_packages`, `get_existing_questions`, `create_question` + unggah PNG).
-   - **Opsi B (Laravel memanggil REST API Flask)**: deploy backend Flask (lihat `nixpacks.toml` & `backend/Procfile`, mendukung MySQL via `DATABASE_URL`), lalu panggil endpoint `/api/generate`, `/api/jobs/<id>`, `/api/drafts/<id>/image`, `/api/models/quota`, dan `/api/models/compare` langsung dari controller Laravel.
-   - **Sinkronisasi Bank Soal Live**: arahkan `DATABASE_URL` atau jadwalkan `POST /api/existing-questions/import` (file `.sql`/`.csv`) dari tabel `puzzles` live agar soal yang baru diterbitkan di Web Admin tidak pernah terulang oleh AI Editor.
+1. **Impor Langsung ke Menu `Impor soal` & `Soal dari gambar` (Tanpa Ubah Kode CMS Live)**:
+   - **Teks & metadata massal (`Impor soal`)**: klik **`Salin JSON CMS`** atau unduh **`CMS JSON`** di footer review draf, lalu tempel/unggah langsung ke menu `Impor soal` CMS Live (otomatis masuk sebagai `draft` dengan `judul`, `slug`, `import_key`, `stable_key`/`cms_arena/...`, dan `license`).
+   - **Gambar batch (`Soal dari gambar`)**: unduh **`ZIP (JSON + PNG)`** — gambar PNG sudah terpisah per bab di `images/bab_1/`, `images/bab_2/` dengan maksimal 10 gambar/batch sesuai batas unggah CMS Live.
+   - **Aset ilustrasi (`Pustaka ilustrasi`)**: unduh PNG transparan `1024×1024` (`< 2 MiB`) via tombol **`PNG`** di Katalog Ikon beserta catatan lisensi, provenance prompt, dan `SHA-256`.
+2. **Integrasi Push API (`HttpAdminClient`)**:
+   - Setel `ADMIN_CLIENT=http`, isi `ADMIN_API_BASE_URL` & `ADMIN_API_TOKEN` di `.env`, lalu sesuaikan pemetaan payload di [`backend/services/admin/http_client.py`](backend/services/admin/http_client.py) sesuai endpoint live Web Admin Main Yuk! (`get_packages`, `get_existing_questions`, `create_question` + unggah PNG).
+3. **Integrasi Microservice REST API Flask**:
+   - Deploy backend Flask (lihat `nixpacks.toml` & `backend/Procfile`, mendukung MySQL via `DATABASE_URL`), lalu panggil endpoint `/api/generate`, `/api/jobs/<id>/cms-import-json`, `/api/drafts/<id>/image`, `/api/icons/<kode_hex>/export-png`, `/api/models/quota`, dan `/api/models/compare` langsung dari Web Admin live.
+   - **Sinkronisasi Bank Soal Live**: jadwalkan `POST /api/existing-questions/import` (file `.sql`/`.csv`) dari tabel `puzzles` live agar soal yang baru diterbitkan di Web Admin tidak pernah terulang oleh AI Editor.
 
 ---
 

@@ -1,29 +1,195 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Cpu,
   Database,
-  FileCheck2,
+  FolderKanban,
+  Layers,
   LogOut,
   Settings,
   SlidersHorizontal,
+  Swords,
+  Trophy,
+  Zap,
 } from "lucide-react";
-import { fetchCurrentUser, fetchModelsQuota, logoutSession } from "@/lib/api";
+import {
+  fetchCurrentUser,
+  fetchJobs,
+  fetchModelsQuota,
+  logoutSession,
+} from "@/lib/api";
 import type { ModelQuotaSnapshot, User } from "@/lib/types";
 
 interface AppShellProps {
   children: React.ReactNode;
   activeJobId?: number | string | null;
+  activeContentType?: string | null;
 }
 
-export function AppShell({ children, activeJobId }: AppShellProps) {
+interface SidebarNavProps {
+  pathname: string;
+  activeContentType?: string | null;
+  totalJobs: number;
+  countsByJenis: Record<string, number>;
+}
+
+function SidebarNavigationInner({
+  pathname,
+  activeContentType,
+  totalJobs,
+  countsByJenis,
+}: SidebarNavProps) {
+  const searchParams = useSearchParams();
+  const currentJenis =
+    pathname === "/jobs"
+      ? (searchParams.get("jenis") || "").trim().toLowerCase()
+      : pathname.startsWith("/jobs/")
+        ? (activeContentType || "").trim().toLowerCase()
+        : "";
+
+  const workspaceItems = [
+    {
+      href: "/",
+      label: "1. Generate Soal",
+      icon: SlidersHorizontal,
+      active: pathname === "/",
+    },
+    {
+      href: "/settings",
+      label: "2. Pengaturan & Ikon",
+      icon: Settings,
+      active: pathname.startsWith("/settings"),
+    },
+    {
+      href: "/models",
+      label: "3. Model AI & Compare",
+      icon: Cpu,
+      active: pathname.startsWith("/models"),
+    },
+  ];
+
+  const collectionItems = [
+    {
+      href: "/jobs",
+      label: "Semua Hasil",
+      icon: FolderKanban,
+      active: pathname === "/jobs" && !currentJenis,
+      count: totalJobs,
+    },
+    {
+      href: "/jobs?jenis=paket_volume",
+      label: "Soal Solo (Volume)",
+      icon: Layers,
+      active: currentJenis === "paket_volume",
+      count: countsByJenis.paket_volume ?? 0,
+    },
+    {
+      href: "/jobs?jenis=main_langsung",
+      label: "Main Langsung",
+      icon: Zap,
+      active: currentJenis === "main_langsung",
+      count: countsByJenis.main_langsung ?? 0,
+    },
+    {
+      href: "/jobs?jenis=liga_mingguan",
+      label: "Liga Mingguan",
+      icon: Trophy,
+      active: currentJenis === "liga_mingguan",
+      count: countsByJenis.liga_mingguan ?? 0,
+    },
+    {
+      href: "/jobs?jenis=soal_arena",
+      label: "Soal Arena",
+      icon: Swords,
+      active: currentJenis === "soal_arena",
+      count: countsByJenis.soal_arena ?? 0,
+    },
+  ];
+
+  return (
+    <>
+      <div className="hidden lg:block text-[0.6rem] font-bold tracking-[0.15em] text-[#82A69A] uppercase mt-8 mb-2.5 px-3">
+        RUANG KERJA
+      </div>
+
+      <nav
+        aria-label="Navigasi utama"
+        className="flex lg:grid gap-1 ml-auto lg:ml-0 w-full sm:w-auto lg:w-full"
+      >
+        {workspaceItems.map((item) => {
+          const Icon = item.icon;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              aria-current={item.active ? "page" : undefined}
+              className={`flex items-center justify-center lg:justify-start gap-2.5 rounded-[11px] px-3 py-2.5 text-[0.82rem] font-medium transition-colors flex-1 lg:flex-initial ${
+                item.active
+                  ? "bg-studio-sidebar-active text-white font-semibold shadow-[inset_3px_0_0_#D5EE9B]"
+                  : "text-[#C5D9CF] hover:bg-studio-sidebar-active hover:text-white"
+              }`}
+            >
+              <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">{item.label}</span>
+            </Link>
+          );
+        })}
+      </nav>
+
+      <div className="hidden lg:block text-[0.6rem] font-bold tracking-[0.15em] text-[#82A69A] uppercase mt-6 mb-2.5 px-3">
+        HASIL GENERATE
+      </div>
+
+      <nav
+        aria-label="Navigasi koleksi hasil generate"
+        className="flex flex-wrap lg:grid gap-1 w-full"
+      >
+        {collectionItems.map((item) => {
+          const Icon = item.icon;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              aria-current={item.active ? "page" : undefined}
+              className={`flex items-center justify-between gap-2 rounded-[11px] px-3 py-2 text-[0.8rem] font-medium transition-colors ${
+                item.active
+                  ? "bg-studio-sidebar-active text-white font-semibold shadow-[inset_3px_0_0_#D5EE9B]"
+                  : "text-[#C5D9CF] hover:bg-studio-sidebar-active hover:text-white"
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">{item.label}</span>
+              </span>
+              {item.count > 0 && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[0.65rem] font-bold leading-none shrink-0 ${
+                    item.active
+                      ? "bg-studio-lime text-[#123F34]"
+                      : "bg-[#225245] text-[#CFE4D8]"
+                  }`}
+                >
+                  {item.count}
+                </span>
+              )}
+            </Link>
+          );
+        })}
+      </nav>
+    </>
+  );
+}
+
+export function AppShell({ children, activeContentType }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [quota, setQuota] = useState<ModelQuotaSnapshot | null>(null);
+  const [totalJobs, setTotalJobs] = useState(0);
+  const [countsByJenis, setCountsByJenis] = useState<Record<string, number>>({});
   const [checking, setChecking] = useState(true);
 
   useEffect(() => {
@@ -36,6 +202,15 @@ export function AppShell({ children, activeJobId }: AppShellProps) {
           fetchModelsQuota()
             .then((q) => {
               if (active) setQuota(q);
+            })
+            .catch(() => null);
+          fetchJobs()
+            .then((jobsRes) => {
+              if (!active) return;
+              setTotalJobs(jobsRes.total_semua ?? jobsRes.jobs?.length ?? 0);
+              if (jobsRes.counts_by_jenis) {
+                setCountsByJenis(jobsRes.counts_by_jenis);
+              }
             })
             .catch(() => null);
         }
@@ -59,33 +234,6 @@ export function AppShell({ children, activeJobId }: AppShellProps) {
     }
   }
 
-  const navItems = [
-    {
-      href: "/",
-      label: "1. Atur Ketentuan",
-      icon: SlidersHorizontal,
-      active: pathname === "/",
-    },
-    {
-      href: activeJobId ? `/jobs/${activeJobId}` : "/jobs",
-      label: "2. Periksa Draf",
-      icon: FileCheck2,
-      active: pathname.startsWith("/jobs"),
-    },
-    {
-      href: "/settings",
-      label: "3. Pengaturan & Ikon",
-      icon: Settings,
-      active: pathname.startsWith("/settings"),
-    },
-    {
-      href: "/models",
-      label: "4. Model AI & Compare",
-      icon: Cpu,
-      active: pathname.startsWith("/models"),
-    },
-  ];
-
   if (checking) {
     return (
       <div
@@ -108,7 +256,7 @@ export function AppShell({ children, activeJobId }: AppShellProps) {
   return (
     <div className="min-h-screen bg-studio-bg text-brand-ink">
       {/* Sidebar kiri tetap (seragam dengan Studio Konten Main Yuk / mainyuk_dev) */}
-      <aside className="bg-studio-sidebar text-[#E9F1E9] px-5 py-5 lg:fixed lg:inset-y-0 lg:left-0 lg:w-[246px] lg:px-[22px] lg:py-[30px] flex flex-wrap lg:flex-col items-center lg:items-stretch gap-4 lg:gap-0 z-30">
+      <aside className="bg-studio-sidebar text-[#E9F1E9] px-5 py-5 lg:fixed lg:inset-y-0 lg:left-0 lg:w-[246px] lg:px-[20px] lg:py-[26px] lg:overflow-y-auto flex flex-wrap lg:flex-col items-center lg:items-stretch gap-3 lg:gap-0 z-30">
         <Link
           href="/"
           className="flex items-center gap-[11px] font-extrabold tracking-tight hover:opacity-95"
@@ -126,38 +274,19 @@ export function AppShell({ children, activeJobId }: AppShellProps) {
           </span>
         </Link>
 
-        <div className="hidden lg:block text-[0.6rem] font-bold tracking-[0.15em] text-[#82A69A] uppercase mt-10 mb-3 px-3">
-          RUANG KERJA
-        </div>
-
-        <nav
-          aria-label="Navigasi utama"
-          className="flex lg:grid gap-1.5 ml-auto lg:ml-0 w-full sm:w-auto lg:w-full"
-        >
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                aria-current={item.active ? "page" : undefined}
-                className={`flex items-center justify-center lg:justify-start gap-3 rounded-[11px] px-3.5 py-2.5 lg:py-3 text-[0.84rem] font-medium transition-colors flex-1 lg:flex-initial ${
-                  item.active
-                    ? "bg-studio-sidebar-active text-white font-semibold shadow-[inset_3px_0_0_#D5EE9B]"
-                    : "text-[#C5D9CF] hover:bg-studio-sidebar-active hover:text-white"
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">{item.label}</span>
-              </Link>
-            );
-          })}
-        </nav>
+        <Suspense fallback={null}>
+          <SidebarNavigationInner
+            pathname={pathname}
+            activeContentType={activeContentType}
+            totalJobs={totalJobs}
+            countsByJenis={countsByJenis}
+          />
+        </Suspense>
 
         {quota ? (
           <Link
             href="/models"
-            className="hidden lg:block mt-6 p-3.5 border border-[#346052] bg-[#164A3F]/60 hover:bg-[#1A5649] rounded-[13px] text-[0.75rem] leading-relaxed transition-colors"
+            className="hidden lg:block mt-5 p-3 border border-[#346052] bg-[#164A3F]/60 hover:bg-[#1A5649] rounded-[13px] text-[0.72rem] leading-relaxed transition-colors"
             title="Klik untuk kelola Multi-Model Gemini, kuota token, & bandingkan model"
           >
             <div className="flex items-center justify-between gap-1">
@@ -181,15 +310,15 @@ export function AppShell({ children, activeJobId }: AppShellProps) {
                 style={{ width: `${Math.max(2, Math.min(100, quota.total_remaining_pct))}%` }}
               />
             </div>
-            <p className="text-[#C9DFD4] mt-1.5 text-[0.7rem]">
+            <p className="text-[#C9DFD4] mt-1.5 text-[0.68rem] truncate">
               Aktif: <strong className="text-white">{quota.active_model}</strong>
             </p>
-            <p className="text-[#A4C4B5] text-[0.68rem]">
+            <p className="text-[#A4C4B5] text-[0.66rem]">
               Sisa {quota.total_tokens_remaining.toLocaleString("id-ID")} · Terpakai{" "}
               {quota.total_tokens_used.toLocaleString("id-ID")}
             </p>
             {typeof quota.bank_soal_total === "number" && (
-              <p className="text-[#D7ED9C] mt-1.5 pt-1.5 border-t border-[#2D5B4E] flex items-center gap-1 text-[0.68rem] font-semibold">
+              <p className="text-[#D7ED9C] mt-1.5 pt-1.5 border-t border-[#2D5B4E] flex items-center gap-1 text-[0.66rem] font-semibold">
                 <Database className="h-3 w-3 shrink-0" aria-hidden="true" />
                 <span>
                   Anti-duplikat: {quota.bank_soal_total.toLocaleString("id-ID")} soal
@@ -198,29 +327,29 @@ export function AppShell({ children, activeJobId }: AppShellProps) {
             )}
           </Link>
         ) : (
-          <div className="hidden lg:block mt-9 p-4 border border-[#346052] rounded-[13px] text-[0.77rem] leading-relaxed">
+          <div className="hidden lg:block mt-6 p-3.5 border border-[#346052] rounded-[13px] text-[0.74rem] leading-relaxed">
             <strong className="block text-white font-bold">
               Ide → validasi → ekspor
             </strong>
-            <p className="text-[#A4C4B5] mt-2">
+            <p className="text-[#A4C4B5] mt-1.5">
               Setiap jawaban, sel rebus 2×2, dan gambar 980×780 diperiksa sebelum
               disetujui.
             </p>
           </div>
         )}
 
-        <div className="hidden lg:flex mt-auto pt-7 px-2.5 flex-col gap-1 text-[0.8rem]">
+        <div className="hidden lg:flex mt-auto pt-5 px-2 flex-col gap-1 text-[0.78rem]">
           <strong className="text-white">{user.username}</strong>
-          <span className="text-[0.68rem] text-[#A1BFAE]">
+          <span className="text-[0.66rem] text-[#A1BFAE]">
             Editor Konten Internal
           </span>
-          <span className="self-start text-[0.62rem] uppercase tracking-[0.08em] bg-[#2B594A] text-[#E9F1E9] rounded-[5px] px-2 py-0.5 my-2 font-semibold">
+          <span className="self-start text-[0.6rem] uppercase tracking-[0.08em] bg-[#2B594A] text-[#E9F1E9] rounded-[5px] px-2 py-0.5 my-1.5 font-semibold">
             EDITOR
           </span>
           <button
             type="button"
             onClick={handleLogout}
-            className="inline-flex items-center gap-1.5 text-left text-[#C4D8CB] hover:text-white text-[0.74rem] font-semibold py-2 transition-colors"
+            className="inline-flex items-center gap-1.5 text-left text-[#C4D8CB] hover:text-white text-[0.72rem] font-semibold py-1.5 transition-colors"
           >
             <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Keluar dari studio ↗</span>

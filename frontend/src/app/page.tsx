@@ -247,12 +247,29 @@ export default function HomeAturKetentuanPage() {
                     aria-hidden="true"
                   />
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-bold text-brand-ink truncate">
-                      Job #{job.id} · {job.tema}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-full bg-[#EAF4DC] border border-[#C8DFA8] px-2 py-0.5 text-[10px] font-bold text-[#103D34]">
+                        {job.jenis_konten === "main_langsung"
+                          ? `Main Langsung${job.kategori_slug ? ` · ${job.kategori_slug}` : ""}`
+                          : job.jenis_konten === "liga_mingguan"
+                            ? "Liga Mingguan"
+                            : job.jenis_konten === "soal_arena"
+                              ? "Soal Arena"
+                              : "Soal Solo"}
+                      </span>
+                      {job.nama_volume && (
+                        <span className="rounded bg-[#103D34] text-studio-lime px-1.5 py-0.5 text-[10px] font-bold">
+                          {job.nama_volume}
+                        </span>
+                      )}
+                      <p className="text-sm font-bold text-brand-ink truncate">
+                        Job #{job.id} · {job.tema}
+                      </p>
+                    </div>
                     <p className="text-xs text-studio-muted mt-0.5">
                       {job.paket_nama || `Paket #${job.paket_id}`} ·{" "}
-                      {job.jumlah_draf} draf · {job.bahasa.toUpperCase()}
+                      {job.jumlah_disetujui ?? 0}/{job.jumlah_draf} disetujui ·{" "}
+                      {job.bahasa.toUpperCase()}
                     </p>
                   </div>
                   <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#386A56] group-hover:translate-x-0.5 transition-transform shrink-0">

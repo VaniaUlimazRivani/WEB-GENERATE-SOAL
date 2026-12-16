@@ -6,18 +6,26 @@ import {
   BookOpen,
   CheckCircle2,
   Clock,
+  FileCheck2,
+  Layers,
   Loader2,
   Palette,
   RotateCcw,
   Sparkles,
+  Swords,
+  Trophy,
+  Zap,
 } from "lucide-react";
 import { computeClientComposition } from "@/lib/composition";
-import type { PackageItem } from "@/lib/types";
+import type { ContentModeType, LicenseMeta, PackageItem } from "@/lib/types";
 
 export interface GenerateFormValues {
   paket_id: number;
   tema: string;
   nama_volume: string;
+  jenis_konten: ContentModeType;
+  kategori_slug: string;
+  lisensi_meta: LicenseMeta;
   jumlah: number;
   jumlah_bab: number;
   catatan: string;
@@ -39,6 +47,69 @@ const LANGUAGE_LABELS: Record<string, string> = {
   en: "English",
   min: "Minangkabau",
   mix: "Campuran (EN+ID)",
+};
+
+const CONTENT_MODE_OPTIONS: Array<{
+  id: ContentModeType;
+  label: string;
+  shortDesc: string;
+  badge: string;
+  defaultJumlah: number;
+  defaultBab: number;
+}> = [
+  {
+    id: "paket_volume",
+    label: "Soal Solo (Volume)",
+    shortDesc: "2 Bab × 10 soal (20 soal)",
+    badge: "Standar",
+    defaultJumlah: 20,
+    defaultBab: 2,
+  },
+  {
+    id: "main_langsung",
+    label: "Main Langsung",
+    shortDesc: "6 kategori resmi CMS Live",
+    badge: "Kategori",
+    defaultJumlah: 10,
+    defaultBab: 1,
+  },
+  {
+    id: "liga_mingguan",
+    label: "Liga Mingguan",
+    shortDesc: "Tepat 5 soal per edisi",
+    badge: "5 Soal",
+    defaultJumlah: 5,
+    defaultBab: 1,
+  },
+  {
+    id: "soal_arena",
+    label: "Soal Arena",
+    shortDesc: "Duel 1v1 & Arena Grup",
+    badge: "cms_arena",
+    defaultJumlah: 10,
+    defaultBab: 1,
+  },
+];
+
+const MAIN_LANGSUNG_CATEGORIES: Array<{
+  slug: string;
+  label: string;
+  hint: string;
+}> = [
+  { slug: "cities", label: "Tebak Kota", hint: "cities" },
+  { slug: "foods", label: "Tebak Makanan", hint: "foods" },
+  { slug: "objects", label: "Tebak Benda", hint: "objects" },
+  { slug: "expressions", label: "Tebak Ungkapan", hint: "expressions" },
+  { slug: "blend", label: "Campuran", hint: "blend" },
+  { slug: "culture", label: "Minang", hint: "culture" },
+];
+
+const DEFAULT_LICENSE_META: LicenseMeta = {
+  jenis_lisensi: "original_inatechno",
+  pemilik: "INATECHNO",
+  sumber: "AI Editor Studio Main Yuk!",
+  url_bukti_lisensi: "",
+  atribusi: "Main Yuk by INATECHNO",
 };
 
 const AI_PROMPT_PRESETS: Array<{ label: string; text: string }> = [
@@ -88,6 +159,9 @@ export function GenerateForm({
   onSubmit,
 }: GenerateFormProps) {
   const [filterBahasa, setFilterBahasa] = useState<string>("semua");
+  const [jenisKonten, setJenisKonten] = useState<ContentModeType>("paket_volume");
+  const [kategoriSlug, setKategoriSlug] = useState<string>("");
+  const [lisensiMeta, setLisensiMeta] = useState<LicenseMeta>(DEFAULT_LICENSE_META);
   const [selectedPkgId, setSelectedPkgId] = useState<number>(
     packages[0]?.id ?? 0
   );
@@ -168,6 +242,43 @@ export function GenerateForm({
       );
     }
   }, [filteredPackages, selectedPkgId, jumlahBab]);
+
+  function handleContentModeChange(nextMode: ContentModeType) {
+    setJenisKonten(nextMode);
+    const cfg = CONTENT_MODE_OPTIONS.find((m) => m.id === nextMode);
+    const nextBab = cfg?.defaultBab ?? 1;
+    const perBab = selectedPkg?.jumlah_soal || 10;
+    const nextTotal =
+      nextMode === "paket_volume"
+        ? Math.min(50, perBab * nextBab)
+        : cfg?.defaultJumlah ?? 10;
+
+    setJumlahBab(nextBab);
+    setJumlah(nextTotal);
+    if (nextMode === "main_langsung") {
+      setKategoriSlug((prev) => prev || "foods");
+    } else {
+      setKategoriSlug("");
+    }
+    if (selectedPkg) {
+      setKomposisi(
+        computeClientComposition(
+          nextTotal,
+          selectedPkg.komposisi,
+          selectedPkg.kesulitan_diizinkan
+        )
+      );
+    }
+  }
+
+  function handleCategorySelect(slug: string) {
+    setKategoriSlug(slug);
+    if (slug === "culture") {
+      setBahasa("min");
+    } else if (bahasa === "min") {
+      setBahasa("id");
+    }
+  }
 
   function handlePackageChange(nextId: number) {
     setSelectedPkgId(nextId);
@@ -267,8 +378,16 @@ export function GenerateForm({
 
     await onSubmit({
       paket_id: selectedPkg.id,
-      tema: tema.trim() || selectedPkg.nama,
+      tema:
+        tema.trim() ||
+        (jenisKonten === "main_langsung" && kategoriSlug
+          ? MAIN_LANGSUNG_CATEGORIES.find((c) => c.slug === kategoriSlug)?.label ||
+            selectedPkg.nama
+          : selectedPkg.nama),
       nama_volume: namaVolume.trim() || selectedPkg.next_volume || "Vol. 1",
+      jenis_konten: jenisKonten,
+      kategori_slug: jenisKonten === "main_langsung" ? kategoriSlug || "blend" : "",
+      lisensi_meta: lisensiMeta,
       jumlah,
       jumlah_bab: jumlahBab,
       catatan: catatan.trim(),
@@ -318,6 +437,99 @@ export function GenerateForm({
             <span>{combinedError}</span>
           </div>
         )}
+
+        {/* Pilihan 4 Jenis Target Konten Main Yuk! Live */}
+        <fieldset className="space-y-2.5">
+          <legend className="text-sm font-semibold text-brand-ink">
+            Target Konten Main Yuk! Live
+          </legend>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {CONTENT_MODE_OPTIONS.map((mode) => {
+              const active = jenisKonten === mode.id;
+              const IconComp =
+                mode.id === "paket_volume"
+                  ? Layers
+                  : mode.id === "main_langsung"
+                    ? Zap
+                    : mode.id === "liga_mingguan"
+                      ? Trophy
+                      : Swords;
+              return (
+                <button
+                  key={mode.id}
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => handleContentModeChange(mode.id)}
+                  aria-pressed={active}
+                  className={`text-left rounded-xl border px-3.5 py-2.5 transition-colors ${
+                    active
+                      ? "border-[#103D34] bg-[#F1F7EC] ring-1 ring-[#103D34]"
+                      : "border-slate-200 bg-white hover:bg-slate-50"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-ink">
+                      <IconComp
+                        className={`h-3.5 w-3.5 ${
+                          active ? "text-[#103D34]" : "text-slate-500"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>{mode.label}</span>
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        active
+                          ? "bg-[#103D34] text-studio-lime"
+                          : "bg-slate-100 text-slate-600"
+                      }`}
+                    >
+                      {mode.badge}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-1">
+                    {mode.shortDesc}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          {jenisKonten === "main_langsung" && (
+            <div className="rounded-xl border border-[#DCE6CF] bg-[#F7FAF3] p-3 space-y-2">
+              <p className="text-xs font-bold text-[#103D34]">
+                Pilih Kategori Resmi Main Langsung (6 Kategori CMS Live)
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {MAIN_LANGSUNG_CATEGORIES.map((cat) => {
+                  const selected = kategoriSlug === cat.slug;
+                  return (
+                    <button
+                      key={cat.slug}
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => handleCategorySelect(cat.slug)}
+                      className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold border transition-colors ${
+                        selected
+                          ? "bg-[#103D34] text-white border-[#103D34]"
+                          : "bg-white text-brand-ink border-[#D8E1D2] hover:bg-studio-banner"
+                      }`}
+                    >
+                      {cat.label}{" "}
+                      <span
+                        className={`text-[10px] font-mono ${
+                          selected ? "text-studio-lime" : "text-slate-400"
+                        }`}
+                      >
+                        ({cat.hint})
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </fieldset>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
@@ -646,6 +858,131 @@ export function GenerateForm({
             className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
           />
         </div>
+
+        {/* Metadata Hak Gambar & Lisensi (CMS Live: Soal dari gambar & Impor soal) */}
+        <details className="rounded-xl border border-[#DCE6CF] bg-[#F8FBF4] px-4 py-3">
+          <summary className="cursor-pointer list-none flex items-center justify-between gap-2 text-xs font-bold text-[#103D34]">
+            <span className="inline-flex items-center gap-1.5">
+              <FileCheck2 className="h-4 w-4 text-[#24694F]" aria-hidden="true" />
+              <span>
+                Hak Gambar &amp; Lisensi CMS Live ({lisensiMeta.jenis_lisensi} ·{" "}
+                {lisensiMeta.pemilik})
+              </span>
+            </span>
+            <span className="text-[11px] font-medium text-studio-muted">
+              Ubah metadata
+            </span>
+          </summary>
+          <div className="mt-3 pt-3 border-t border-[#DCE6CF] grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div>
+              <label
+                htmlFor="license-jenis"
+                className="block font-semibold text-slate-700 mb-1"
+              >
+                Jenis Lisensi
+              </label>
+              <select
+                id="license-jenis"
+                value={lisensiMeta.jenis_lisensi}
+                disabled={submitting}
+                onChange={(e) =>
+                  setLisensiMeta((prev) => ({
+                    ...prev,
+                    jenis_lisensi: e.target.value,
+                  }))
+                }
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              >
+                <option value="original_inatechno">Karya orisinal INATECHNO</option>
+                <option value="cc_by_4">CC BY 4.0 (Atribusi)</option>
+                <option value="public_domain">Domain Publik (CC0)</option>
+                <option value="licensed_external">Berlisensi Eksternal</option>
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="license-pemilik"
+                className="block font-semibold text-slate-700 mb-1"
+              >
+                Pemilik / Pembuat
+              </label>
+              <input
+                id="license-pemilik"
+                type="text"
+                value={lisensiMeta.pemilik}
+                disabled={submitting}
+                onChange={(e) =>
+                  setLisensiMeta((prev) => ({ ...prev, pemilik: e.target.value }))
+                }
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="license-sumber"
+                className="block font-semibold text-slate-700 mb-1"
+              >
+                Sumber Gambar / Provenance
+              </label>
+              <input
+                id="license-sumber"
+                type="text"
+                value={lisensiMeta.sumber}
+                disabled={submitting}
+                onChange={(e) =>
+                  setLisensiMeta((prev) => ({ ...prev, sumber: e.target.value }))
+                }
+                placeholder="Catatan sumber karya sendiri atau URL HTTPS"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="license-url"
+                className="block font-semibold text-slate-700 mb-1"
+              >
+                URL Bukti Lisensi (opsional)
+              </label>
+              <input
+                id="license-url"
+                type="url"
+                value={lisensiMeta.url_bukti_lisensi}
+                disabled={submitting}
+                onChange={(e) =>
+                  setLisensiMeta((prev) => ({
+                    ...prev,
+                    url_bukti_lisensi: e.target.value,
+                  }))
+                }
+                placeholder="https://..."
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="license-atribusi"
+                className="block font-semibold text-slate-700 mb-1"
+              >
+                Atribusi
+              </label>
+              <input
+                id="license-atribusi"
+                type="text"
+                value={lisensiMeta.atribusi}
+                disabled={submitting}
+                onChange={(e) =>
+                  setLisensiMeta((prev) => ({ ...prev, atribusi: e.target.value }))
+                }
+                placeholder="Main Yuk by INATECHNO / Twemoji CC BY 4.0"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              />
+            </div>
+          </div>
+        </details>
 
         {/* Panel loading dengan penghitung waktu & tahapan progres */}
         {submitting && (

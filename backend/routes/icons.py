@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import re
 from pathlib import Path
@@ -15,11 +16,13 @@ from backend.core.image_renderer import (
     DEFAULT_CACHE_DIR,
     ImageRenderError,
     get_twemoji_svg,
+    load_icon_rgba_image,
     rasterize_svg_to_image,
     remove_solid_white_background,
 )
 from backend.extensions import db
 from backend.models import Icon
+from backend.services.generator_service import normalize_license_meta
 from backend.services.llm import LLMError, get_llm_provider
 from backend.services.llm.base import sanitize_cartoon_svg
 
@@ -30,6 +33,35 @@ _SAFE_HEX_RE = re.compile(r"^[a-z0-9_-]{2,64}$")
 
 def _cache_dir() -> Path:
     return Path(current_app.config.get("TWEMOJI_CACHE_DIR", str(DEFAULT_CACHE_DIR)))
+
+
+def _normalize_icon_license_meta(raw: dict | None, *, default_source: str = "") -> dict:
+    base = normalize_license_meta(raw)
+    prompt_sumber = str((raw or {}).get("prompt_sumber") or "").strip() if isinstance(raw, dict) else ""
+    if not base.get("sumber") and default_source:
+        base["sumber"] = default_source
+    base["prompt_sumber"] = prompt_sumber
+    return base
+
+
+def _icon_asset_sha256(kode_hex: str) -> str:
+    code = (kode_hex or "").strip().lower()
+    if not code or not _SAFE_HEX_RE.match(code):
+        return ""
+    cache_path = _cache_dir()
+    for ext in (".png", ".svg"):
+        candidate = cache_path / f"{code}{ext}"
+        if candidate.exists() and candidate.stat().st_size > 20:
+            return hashlib.sha256(candidate.read_bytes()).hexdigest()
+    return ""
+
+
+def _serialize_icon(icon: Icon) -> dict:
+    d = icon.to_dict()
+    code = (icon.kode_hex or "").strip().lower()
+    d["sha256"] = _icon_asset_sha256(code)
+    d["export_png_url"] = f"/api/icons/{code}/export-png"
+    return d
 
 
 def _slugify_ai_code(text: str) -> str:
@@ -132,6 +164,52 @@ def get_icon_image_file(kode_hex: str):
     return _serve_icon_asset(kode_hex)
 
 
+@icons_bp.get("/<string:kode_hex>/export-png")
+@jwt_required()
+def export_icon_transparent_png(kode_hex: str):
+    """Ekspor ikon sebagai PNG transparan RGBA 1024x1024 (< 2 MiB) siap unggah ke Pustaka Ilustrasi CMS Live."""
+    code = (kode_hex or "").strip().lower()
+    if not _SAFE_HEX_RE.match(code):
+        return jsonify({"error": "kode_hex tidak valid."}), 400
+
+    try:
+        target_size = int(request.args.get("size", 1024))
+    except (TypeError, ValueError):
+        target_size = 1024
+    target_size = max(256, min(2048, target_size))
+    inner_size = max(128, int(round(target_size * 0.88)))
+
+    try:
+        art, _renderer = load_icon_rgba_image(
+            code,
+            size=inner_size,
+            icon_color_mode="natural",
+            cache_dir=_cache_dir(),
+        )
+    except ImageRenderError as exc:
+        return jsonify({"error": f"Gagal merender PNG ikon '{code}': {exc}"}), 404
+
+    canvas = Image.new("RGBA", (target_size, target_size), (0, 0, 0, 0))
+    aw, ah = art.size
+    offset_x = (target_size - aw) // 2
+    offset_y = (target_size - ah) // 2
+    canvas.alpha_composite(art, (offset_x, offset_y))
+
+    out_buf = io.BytesIO()
+    canvas.save(out_buf, format="PNG", optimize=True)
+    png_bytes = out_buf.getvalue()
+    sha256_hex = hashlib.sha256(png_bytes).hexdigest()
+
+    resp = Response(png_bytes, status=200, mimetype="image/png")
+    resp.headers["Content-Disposition"] = (
+        f'attachment; filename="{code}_{target_size}.png"'
+    )
+    resp.headers["X-Asset-Sha256"] = sha256_hex
+    resp.headers["X-Asset-Dimensions"] = f"{target_size}x{target_size}"
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
 @icons_bp.post("/generate")
 @jwt_required()
 def generate_icon_suggestion():
@@ -196,6 +274,20 @@ def generate_icon_suggestion():
             suggestion.get("kode_hex")
             and Icon.query.filter_by(kode_hex=suggestion["kode_hex"]).first()
         )
+        prompt_summary = f"{query} | {style_note}" if style_note else query
+        suggestion["lisensi_meta"] = _normalize_icon_license_meta(
+            {
+                "jenis_lisensi": "original_inatechno",
+                "pemilik": "INATECHNO",
+                "sumber": (
+                    f"Ilustrasi orisinal dibuat melalui AI Editor Studio "
+                    f"({artwork.get('model') or 'Gemini'}). Prompt: {prompt_summary}"
+                ),
+                "url_bukti_lisensi": "",
+                "atribusi": "Main Yuk by INATECHNO",
+                "prompt_sumber": prompt_summary,
+            }
+        )
         return (
             jsonify(
                 {
@@ -226,6 +318,16 @@ def generate_icon_suggestion():
 
     already_exists = bool(
         kode_hex and Icon.query.filter_by(kode_hex=kode_hex).first()
+    )
+    suggestion["lisensi_meta"] = _normalize_icon_license_meta(
+        {
+            "jenis_lisensi": "cc_by_4",
+            "pemilik": "Twitter / Twemoji",
+            "sumber": f"https://github.com/jdecked/twemoji (kode {kode_hex})",
+            "url_bukti_lisensi": "https://creativecommons.org/licenses/by/4.0/",
+            "atribusi": "Twemoji by Twitter, Inc. (CC BY 4.0)",
+            "prompt_sumber": query,
+        }
     )
     return (
         jsonify(
@@ -272,12 +374,31 @@ def illustrate_existing_icon(icon_id: int):
     if "kartun_ai" not in tags:
         tags.append("kartun_ai")
         icon.tag = tags
-        db.session.commit()
+
+    prompt_summary = (
+        f"{icon.kata_utama or icon.nama_id} | {style_note}"
+        if style_note
+        else (icon.kata_utama or icon.nama_id)
+    )
+    icon.lisensi_meta = _normalize_icon_license_meta(
+        {
+            "jenis_lisensi": "original_inatechno",
+            "pemilik": "INATECHNO",
+            "sumber": (
+                f"Ilustrasi orisinal dibuat melalui AI Editor Studio "
+                f"({artwork.get('model') or 'Gemini'}). Prompt: {prompt_summary}"
+            ),
+            "url_bukti_lisensi": "",
+            "atribusi": "Main Yuk by INATECHNO",
+            "prompt_sumber": prompt_summary,
+        }
+    )
+    db.session.commit()
 
     return (
         jsonify(
             {
-                "icon": icon.to_dict(),
+                "icon": _serialize_icon(icon),
                 "artwork": {
                     "format": saved_fmt or artwork.get("format"),
                     "model": artwork.get("model"),
@@ -298,7 +419,7 @@ def list_icons():
     icons = Icon.query.order_by(Icon.id).all()
     results = []
     for ic in icons:
-        d = ic.to_dict()
+        d = _serialize_icon(ic)
         if q:
             haystack = " ".join(
                 [d["nama_id"], d["nama_en"], d["kode_hex"]]
@@ -358,6 +479,32 @@ def create_icon():
         except ImageRenderError:
             pass
 
+    raw_license = data.get("lisensi_meta") if isinstance(data.get("lisensi_meta"), dict) else None
+    if raw_license:
+        lisensi_meta = _normalize_icon_license_meta(raw_license)
+    elif svg_content or png_base64 or kode_hex.startswith("ai_"):
+        lisensi_meta = _normalize_icon_license_meta(
+            {
+                "jenis_lisensi": "original_inatechno",
+                "pemilik": "INATECHNO",
+                "sumber": "Ilustrasi orisinal AI Editor Studio / unggahan kustom",
+                "url_bukti_lisensi": "",
+                "atribusi": "Main Yuk by INATECHNO",
+                "prompt_sumber": nama_id,
+            }
+        )
+    else:
+        lisensi_meta = _normalize_icon_license_meta(
+            {
+                "jenis_lisensi": "cc_by_4",
+                "pemilik": "Twitter / Twemoji",
+                "sumber": f"https://github.com/jdecked/twemoji (kode {kode_hex})",
+                "url_bukti_lisensi": "https://creativecommons.org/licenses/by/4.0/",
+                "atribusi": "Twemoji by Twitter, Inc. (CC BY 4.0)",
+                "prompt_sumber": nama_id,
+            }
+        )
+
     icon = Icon(
         kode_hex=kode_hex,
         nama_id=nama_id,
@@ -368,10 +515,11 @@ def create_icon():
         deskripsi_netral=deskripsi_netral,
         deskripsi_netral_en=str(data.get("deskripsi_netral_en", "")).strip(),
         tag=data.get("tag") or [],
+        lisensi_meta=lisensi_meta,
     )
     db.session.add(icon)
     db.session.commit()
-    return jsonify(icon.to_dict()), 201
+    return jsonify(_serialize_icon(icon)), 201
 
 
 @icons_bp.patch("/<int:icon_id>")
@@ -462,8 +610,11 @@ def update_icon(icon_id: int):
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
 
+    if "lisensi_meta" in data and isinstance(data.get("lisensi_meta"), dict):
+        icon.lisensi_meta = _normalize_icon_license_meta(data["lisensi_meta"])
+
     db.session.commit()
-    return jsonify(icon.to_dict()), 200
+    return jsonify(_serialize_icon(icon)), 200
 
 
 @icons_bp.delete("/<int:icon_id>")

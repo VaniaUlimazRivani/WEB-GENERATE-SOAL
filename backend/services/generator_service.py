@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 import logging
+import re
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -53,6 +56,39 @@ from backend.services.llm.base import LLMError, LLMProvider
 
 logger = logging.getLogger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+VALID_CONTENT_TYPES = (
+    "paket_volume",
+    "main_langsung",
+    "liga_mingguan",
+    "soal_arena",
+)
+
+MAIN_LANGSUNG_CATEGORIES: list[dict[str, str]] = [
+    {"slug": "cities", "nama": "Tebak Kota"},
+    {"slug": "foods", "nama": "Tebak Makanan"},
+    {"slug": "objects", "nama": "Tebak Benda"},
+    {"slug": "expressions", "nama": "Tebak Ungkapan"},
+    {"slug": "blend", "nama": "Campuran"},
+    {"slug": "culture", "nama": "Minang"},
+]
+
+DEFAULT_LICENSE_META: dict[str, str] = {
+    "jenis_lisensi": "original_inatechno",
+    "pemilik": "INATECHNO",
+    "sumber": "Dibuat melalui AI Editor Studio Main Yuk! dengan kurasi & verifikasi editor.",
+    "url_bukti_lisensi": "",
+    "atribusi": "Ikon Twemoji oleh Twitter/Jdecked (CC BY 4.0: https://creativecommons.org/licenses/by/4.0/).",
+}
+
+
+def normalize_license_meta(raw: dict[str, Any] | None) -> dict[str, str]:
+    base = dict(DEFAULT_LICENSE_META)
+    if isinstance(raw, dict):
+        for key in base:
+            if key in raw and raw[key] is not None:
+                base[key] = str(raw[key]).strip()
+    return base
 
 
 def get_runtime_settings() -> dict[str, Any]:
@@ -742,19 +778,54 @@ def generate_job_with_drafts(
     nama_volume: str = "",
     gaya_warna_ikon: str | None = None,
     gaya_soal: str = "mixed",
+    jenis_konten: str = "paket_volume",
+    kategori_slug: str = "",
+    lisensi_meta: dict[str, Any] | None = None,
 ) -> tuple[GenerationJob, dict[str, Any]]:
-    """Alur lengkap generate (mendukung 1 Volume = N Bab x 10 soal & batch LLM hemat kuota)."""
+    """Alur lengkap generate (mendukung 4 jenis konten Main Yuk!: Paket/Volume, Main Langsung, Liga Mingguan, Soal Arena)."""
     lang = (bahasa or package.bahasa_konten or "id").strip().lower()
     safe_bab = max(1, min(10, int(jumlah_bab or 1)))
+    clean_jenis = (jenis_konten or "paket_volume").strip().lower()
+    if clean_jenis not in VALID_CONTENT_TYPES:
+        clean_jenis = "paket_volume"
+    clean_kategori = (kategori_slug or "").strip().lower()
+    clean_lisensi = normalize_license_meta(lisensi_meta)
+
     runtime_settings = get_runtime_settings()
     palette = runtime_settings["warna_pastel"] or list(DEFAULT_PASTEL_COLORS)
     icons, icons_by_id = load_icon_catalog()
 
+    # Tambahkan arahan prompt khusus sesuai jenis konten Main Yuk!
+    mode_prompt_hint = ""
+    if clean_jenis == "main_langsung":
+        cat_label = next(
+            (c["nama"] for c in MAIN_LANGSUNG_CATEGORIES if c["slug"] == clean_kategori),
+            clean_kategori or tema,
+        )
+        mode_prompt_hint = (
+            f"MODE SOAL MAIN LANGSUNG (Quick Play) — Kategori: {cat_label}. "
+            "Utamakan jawaban populer, singkat, mudah ditebak cepat oleh pemain umum."
+        )
+    elif clean_jenis == "liga_mingguan":
+        mode_prompt_hint = (
+            "MODE LIGA MINGGUAN (5 soal edisi resmi mingguan). "
+            "Buat 5 soal bertema seragam yang menarik, menantang, dan segar."
+        )
+    elif clean_jenis == "soal_arena":
+        mode_prompt_hint = (
+            "MODE SOAL ARENA (Duel & Arena Grup). "
+            "Buat soal tebak gambar adu cepat yang lugas, jelas, dan bervariasi tingkat kesulitannya."
+        )
+
+    effective_catatan = "\n".join(p for p in [mode_prompt_hint, catatan or ""] if p).strip()
+
     llm.reset_usage()
     logger.info(
-        "Memulai generate job: paket=%s, volume='%s', tema='%s', jumlah=%d, bab=%d, bahasa=%s",
+        "Memulai generate job: jenis=%s, paket=%s, volume='%s', kategori='%s', tema='%s', jumlah=%d, bab=%d, bahasa=%s",
+        clean_jenis,
         package.nama,
         nama_volume,
+        clean_kategori,
         tema,
         jumlah,
         safe_bab,
@@ -777,7 +848,7 @@ def generate_job_with_drafts(
         tema=tema,
         jumlah=jumlah,
         bahasa=lang,
-        catatan=catatan,
+        catatan=effective_catatan,
         avoid_answers=avoid_answers,
         icons=icons,
         icons_by_id=icons_by_id,
@@ -790,11 +861,14 @@ def generate_job_with_drafts(
         paket_id=package.id,
         tema=tema,
         nama_volume=(nama_volume or "").strip(),
+        jenis_konten=clean_jenis,
+        kategori_slug=clean_kategori,
         jumlah=jumlah,
         jumlah_bab=safe_bab,
         catatan=catatan or "",
         bahasa=lang,
         komposisi=komposisi_override,
+        lisensi_meta=clean_lisensi,
         status="selesai",
     )
     db.session.add(job)
@@ -1249,10 +1323,118 @@ def get_sorted_approved_export_data(job: GenerationJob) -> list[dict[str, Any]]:
     return [d.to_export_dict() for d in _sorted_approved_drafts(job)]
 
 
+def _slugify_key(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", (text or "").strip().lower()).strip("_") or "item"
+
+
+def _difficulty_to_cms_enum(kesulitan: str) -> str:
+    low = (kesulitan or "").strip().lower()
+    if low in ("mudah", "easy"):
+        return "easy"
+    if low in ("sulit", "hard", "sangat sulit"):
+        return "hard"
+    return "medium"
+
+
+def _file_sha256(path: Path | None) -> str | None:
+    if not path or not path.exists():
+        return None
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def build_cms_live_import_payload(job: GenerationJob) -> dict[str, Any]:
+    """Bangun payload JSON 100% kompatibel dengan halaman 'Impor soal' & 'Soal dari gambar' CMS Main Yuk! live."""
+    approved_drafts = _sorted_approved_drafts(job)
+    # Jika belum ada yang disetujui saat pratinjau/salin, fallback ke semua draf valid agar editor tetap bisa melihat struktur
+    source_drafts = approved_drafts or [
+        d for d in job.drafts if (d.validasi or {}).get("bisa_disetujui", False)
+    ]
+
+    jenis_map = {
+        "paket_volume": "solo_pack",
+        "main_langsung": "quick_play",
+        "liga_mingguan": "weekly_league",
+        "soal_arena": "arena",
+    }
+    jenis = (job.jenis_konten or "paket_volume").strip().lower()
+    cms_content_type = jenis_map.get(jenis, "solo_pack")
+
+    paket_nama = job.paket.nama if job.paket else job.tema
+    judul_parts = [paket_nama]
+    if job.nama_volume and job.nama_volume.lower() not in paket_nama.lower():
+        judul_parts.append(job.nama_volume)
+    judul = " ".join(p for p in judul_parts if p).strip()
+    slug = re.sub(r"[^a-z0-9]+", "-", judul.lower()).strip("-") or f"paket-{job.id}"
+    import_key = f"ai_editor_job_{job.id}_{_slugify_key(judul)[:32]}"
+
+    lic = normalize_license_meta(job.lisensi_meta)
+    cms_license = {
+        "type": lic["jenis_lisensi"],
+        "owner": lic["pemilik"],
+        "source": lic["sumber"],
+        "license_url": lic["url_bukti_lisensi"] or None,
+        "attribution": lic["atribusi"],
+    }
+
+    lang = (job.bahasa or (job.paket.bahasa_konten if job.paket else "id") or "id").lower()
+    puzzles: list[dict[str, Any]] = []
+    for idx, d in enumerate(source_drafts, start=1):
+        diff_enum = _difficulty_to_cms_enum(d.kesulitan)
+        ans_slug = _slugify_key(d.jawaban_utama)
+        if jenis == "soal_arena":
+            stable_key = f"cms_arena/job{job.id}_{ans_slug}_{idx:03d}"
+        else:
+            stable_key = f"{lang}_{diff_enum}_{ans_slug}_{idx:03d}"
+
+        img_path = Path(d.gambar_path) if d.gambar_path else None
+        asset_fname = slugify_filename(d.jawaban_utama)
+        accepted = [d.jawaban_utama] + [
+            v for v in (d.varian_jawaban or []) if v and v != d.jawaban_utama
+        ]
+        puzzles.append(
+            {
+                "stable_key": stable_key,
+                "sort_order": int(d.urutan or idx),
+                "bab": int(d.bab or 1),
+                "difficulty": diff_enum,
+                "difficulty_label": d.kesulitan,
+                "score": int(d.kesulitan_skor or 0),
+                "render_type": "image" if d.gambar_status != "gambar_manual" else "composition",
+                "primary_answer": d.jawaban_utama,
+                "accepted_answers": accepted,
+                "clue": d.deskripsi_visual,
+                "hint": d.petunjuk,
+                "explanation": d.penjelasan,
+                "publication_status": "draft",
+                "asset_filename": asset_fname,
+                "asset_sha256": _file_sha256(img_path),
+                "rebus": d.rebus or [],
+                "license": cms_license,
+            }
+        )
+
+    return {
+        "schema_version": "mainyuk_cms_import_v1",
+        "judul": judul,
+        "slug": slug,
+        "import_key": import_key,
+        "language": lang,
+        "content_type": cms_content_type,
+        "jenis_konten": jenis,
+        "category_slug": job.kategori_slug or None,
+        "tema": job.tema,
+        "nama_volume": job.nama_volume or "",
+        "jumlah_bab": int(job.jumlah_bab or 1),
+        "license": cms_license,
+        "total_puzzles": len(puzzles),
+        "puzzles": puzzles,
+    }
+
+
 def build_job_export_zip(
     job: GenerationJob, data_format: str = "json"
 ) -> bytes:
-    """Bangun arsip ZIP berisi berkas JSON atau CSV + seluruh gambar PNG soal disetujui + ATTRIBUTION."""
+    """Bangun arsip ZIP berisi JSON/CSV, cms_import_ready.json, ATTRIBUTION, dan PNG dipisah per Bab (maks 10 PNG/batch)."""
     approved_drafts = _sorted_approved_drafts(job)
     export_items = [d.to_export_dict() for d in approved_drafts]
     _, icons_by_id = load_icon_catalog()
@@ -1265,12 +1447,20 @@ def build_job_export_zip(
         else:
             zf.writestr("soal_disetujui.json", serialize_questions_json(export_items))
 
+        # Sertakan berkas JSON siap impor langsung ke menu 'Impor soal' CMS Main Yuk! live
+        cms_payload = build_cms_live_import_payload(job)
+        zf.writestr(
+            "cms_import_ready.json",
+            json.dumps(cms_payload, ensure_ascii=False, indent=2),
+        )
+
         # Sertakan berkas atribusi Twemoji CC-BY 4.0
         attr_file = PROJECT_ROOT / "ATTRIBUTION"
         if attr_file.exists():
             zf.writestr("ATTRIBUTION.txt", attr_file.read_text(encoding="utf-8"))
 
-        # Sertakan gambar PNG tiap soal disetujui
+        # Sertakan gambar PNG dipisah rapi per Bab (maks 10 PNG per batch untuk 'Soal dari gambar' CMS live)
+        bab_counts: dict[int, int] = {}
         used_names: set[str] = set()
         for draft, exp in zip(approved_drafts, export_items):
             if draft.gambar_status == "gambar_manual":
@@ -1286,12 +1476,20 @@ def build_job_export_zip(
                     img_path = rendered
 
             if img_path and img_path.exists():
+                bab_num = int(draft.bab or 1)
+                bab_counts[bab_num] = bab_counts.get(bab_num, 0) + 1
+                batch_idx = ((bab_counts[bab_num] - 1) // 10) + 1
+                folder = (
+                    f"images/bab_{bab_num}"
+                    if batch_idx == 1
+                    else f"images/bab_{bab_num}_batch_{batch_idx}"
+                )
                 arc_name = exp.get("gambar") or slugify_filename(draft.jawaban_utama)
-                # Pastikan nama unik di dalam folder images/
-                if arc_name in used_names:
+                full_arc = f"{folder}/{arc_name}"
+                if full_arc in used_names:
                     stem = Path(arc_name).stem
-                    arc_name = f"{stem}_{draft.id}.png"
-                used_names.add(arc_name)
-                zf.write(img_path, arcname=f"images/{arc_name}")
+                    full_arc = f"{folder}/{stem}_{draft.id}.png"
+                used_names.add(full_arc)
+                zf.write(img_path, arcname=full_arc)
 
     return buf.getvalue()

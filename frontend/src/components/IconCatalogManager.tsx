@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Download,
   Edit2,
   Loader2,
   Paintbrush,
@@ -9,6 +10,7 @@ import {
   RefreshCw,
   Save,
   Search,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
@@ -19,6 +21,7 @@ import {
   ApiError,
   createIcon,
   deleteIcon,
+  downloadIconTransparentPng,
   generateIconSuggestion,
   illustrateExistingIcon,
   updateIcon,
@@ -43,6 +46,12 @@ const EMPTY_FORM = {
   deskripsi_netral: "",
   deskripsi_netral_en: "",
   tag: "benda",
+  jenis_lisensi: "original_inatechno",
+  pemilik: "INATECHNO",
+  sumber: "Ilustrasi orisinal AI Editor Studio Main Yuk!",
+  url_bukti_lisensi: "",
+  atribusi: "Main Yuk by INATECHNO",
+  prompt_sumber: "",
 };
 
 const CARTOON_STYLE_PRESETS = [
@@ -105,6 +114,7 @@ export function IconCatalogManager({
   const [artworkLabel, setArtworkLabel] = useState("");
   const [generatingIcon, setGeneratingIcon] = useState(false);
   const [illustratingRowId, setIllustratingRowId] = useState<number | null>(null);
+  const [downloadingPngHex, setDownloadingPngHex] = useState<string | null>(null);
   const [cacheVersions, setCacheVersions] = useState<Record<string, number>>({});
   const [saving, setSaving] = useState(false);
   const formRef = useRef<HTMLFormElement | null>(null);
@@ -160,6 +170,7 @@ export function IconCatalogManager({
     setSvgContent("");
     setPngBase64("");
     setArtworkLabel("");
+    const lm = icon.lisensi_meta;
     setForm({
       kode_hex: icon.kode_hex,
       nama_id: icon.nama_id,
@@ -170,6 +181,12 @@ export function IconCatalogManager({
       deskripsi_netral: icon.deskripsi_netral,
       deskripsi_netral_en: icon.deskripsi_netral_en || "",
       tag: (icon.tag || []).join(", "),
+      jenis_lisensi: lm?.jenis_lisensi || "original_inatechno",
+      pemilik: lm?.pemilik || "INATECHNO",
+      sumber: lm?.sumber || "",
+      url_bukti_lisensi: lm?.url_bukti_lisensi || "",
+      atribusi: lm?.atribusi || "",
+      prompt_sumber: lm?.prompt_sumber || "",
     });
   }
 
@@ -224,6 +241,7 @@ export function IconCatalogManager({
       });
 
       const s = res.suggestion;
+      const lm = s.lisensi_meta;
       if (!artworkOnly && !editingId) {
         setForm({
           kode_hex: s.kode_hex || "",
@@ -235,7 +253,23 @@ export function IconCatalogManager({
           deskripsi_netral: s.deskripsi_netral || "",
           deskripsi_netral_en: s.deskripsi_netral_en || "",
           tag: (s.tag || []).join(", "),
+          jenis_lisensi: lm?.jenis_lisensi || "original_inatechno",
+          pemilik: lm?.pemilik || "INATECHNO",
+          sumber: lm?.sumber || "Ilustrasi orisinal AI Editor Studio Main Yuk!",
+          url_bukti_lisensi: lm?.url_bukti_lisensi || "",
+          atribusi: lm?.atribusi || "Main Yuk by INATECHNO",
+          prompt_sumber: lm?.prompt_sumber || queryText,
         });
+      } else if (lm) {
+        setForm((prev) => ({
+          ...prev,
+          jenis_lisensi: lm.jenis_lisensi || prev.jenis_lisensi,
+          pemilik: lm.pemilik || prev.pemilik,
+          sumber: lm.sumber || prev.sumber,
+          url_bukti_lisensi: lm.url_bukti_lisensi ?? prev.url_bukti_lisensi,
+          atribusi: lm.atribusi || prev.atribusi,
+          prompt_sumber: lm.prompt_sumber || queryText,
+        }));
       }
 
       if (res.artwork) {
@@ -368,6 +402,14 @@ export function IconCatalogManager({
           .split(",")
           .map((t) => t.trim().toLowerCase())
           .filter(Boolean),
+        lisensi_meta: {
+          jenis_lisensi: form.jenis_lisensi.trim() || "original_inatechno",
+          pemilik: form.pemilik.trim() || "INATECHNO",
+          sumber: form.sumber.trim(),
+          url_bukti_lisensi: form.url_bukti_lisensi.trim(),
+          atribusi: form.atribusi.trim(),
+          prompt_sumber: form.prompt_sumber.trim(),
+        },
         ...(svgContent ? { svg_content: svgContent } : {}),
         ...(pngBase64 ? { png_base64: pngBase64 } : {}),
       };
@@ -403,6 +445,32 @@ export function IconCatalogManager({
       notify("error", msg);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleDownloadIconPng(kodeHex: string, namaId: string) {
+    setDownloadingPngHex(kodeHex);
+    try {
+      const { filename, sha256 } = await downloadIconTransparentPng(
+        kodeHex,
+        namaId,
+        1024
+      );
+      notify(
+        "success",
+        `PNG transparan 1024×1024 "${filename}" diunduh${
+          sha256 ? ` (SHA-256: ${sha256.slice(0, 12)}...)` : ""
+        }. Siap unggah ke Pustaka Ilustrasi CMS Live.`
+      );
+    } catch (err) {
+      notify(
+        "error",
+        err instanceof ApiError
+          ? err.message
+          : "Gagal mengekspor PNG transparan 1024×1024."
+      );
+    } finally {
+      setDownloadingPngHex(null);
     }
   }
 
@@ -867,6 +935,108 @@ export function IconCatalogManager({
             </div>
           </div>
 
+          <details className="rounded-xl border border-[#D8E1D2] bg-white px-3.5 py-2.5">
+            <summary className="cursor-pointer list-none flex items-center justify-between gap-2 text-xs font-bold text-[#103D34]">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck className="h-3.5 w-3.5 text-[#24694F]" aria-hidden="true" />
+                <span>
+                  Lisensi &amp; Provenance Pustaka Ilustrasi ({form.jenis_lisensi} · {form.pemilik})
+                </span>
+              </span>
+              <span className="text-[11px] font-normal text-slate-500">
+                Klik untuk lihat / ubah
+              </span>
+            </summary>
+            <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label
+                  htmlFor="icon-lisensi-jenis"
+                  className="block font-semibold text-slate-700 mb-1"
+                >
+                  Jenis Lisensi
+                </label>
+                <select
+                  id="icon-lisensi-jenis"
+                  value={form.jenis_lisensi}
+                  onChange={(e) =>
+                    setForm({ ...form, jenis_lisensi: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                >
+                  <option value="original_inatechno">Original INATECHNO</option>
+                  <option value="cc_by_4">CC BY 4.0 (Twemoji / Atribusi)</option>
+                  <option value="public_domain">Domain Publik (CC0)</option>
+                  <option value="licensed_external">Berlisensi Eksternal</option>
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="icon-lisensi-pemilik"
+                  className="block font-semibold text-slate-700 mb-1"
+                >
+                  Pemilik / Kreator
+                </label>
+                <input
+                  id="icon-lisensi-pemilik"
+                  type="text"
+                  value={form.pemilik}
+                  onChange={(e) => setForm({ ...form, pemilik: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor="icon-lisensi-sumber"
+                  className="block font-semibold text-slate-700 mb-1"
+                >
+                  Sumber / Provenance (Prompt &amp; Catatan)
+                </label>
+                <input
+                  id="icon-lisensi-sumber"
+                  type="text"
+                  value={form.sumber}
+                  onChange={(e) => setForm({ ...form, sumber: e.target.value })}
+                  placeholder="Catatan sumber karya sendiri / model AI & prompt"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="icon-lisensi-url"
+                  className="block font-semibold text-slate-700 mb-1"
+                >
+                  URL Bukti Lisensi
+                </label>
+                <input
+                  id="icon-lisensi-url"
+                  type="url"
+                  value={form.url_bukti_lisensi}
+                  onChange={(e) =>
+                    setForm({ ...form, url_bukti_lisensi: e.target.value })
+                  }
+                  placeholder="https://..."
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="icon-lisensi-atribusi"
+                  className="block font-semibold text-slate-700 mb-1"
+                >
+                  Atribusi
+                </label>
+                <input
+                  id="icon-lisensi-atribusi"
+                  type="text"
+                  value={form.atribusi}
+                  onChange={(e) => setForm({ ...form, atribusi: e.target.value })}
+                  placeholder="Main Yuk by INATECHNO"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+              </div>
+            </div>
+          </details>
+
           <div className="flex justify-end gap-2">
             <button
               type="button"
@@ -957,10 +1127,28 @@ export function IconCatalogManager({
                         <code className="text-[11px] text-slate-500">
                           {ic.kode_hex}
                         </code>
-                        {isCartoonRow && (
-                          <span className="inline-flex w-fit items-center gap-0.5 rounded bg-[#EAF4DC] border border-[#C8DFA8] px-1.5 py-0.5 text-[10px] font-bold text-[#103D34] mt-0.5">
-                            Kartun AI
-                          </span>
+                        <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                          {isCartoonRow && (
+                            <span className="inline-flex w-fit items-center gap-0.5 rounded bg-[#EAF4DC] border border-[#C8DFA8] px-1.5 py-0.5 text-[10px] font-bold text-[#103D34]">
+                              Kartun AI
+                            </span>
+                          )}
+                          {ic.lisensi_meta?.jenis_lisensi && (
+                            <span
+                              title={ic.lisensi_meta.sumber || ic.lisensi_meta.pemilik}
+                              className="inline-flex w-fit items-center rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600"
+                            >
+                              {ic.lisensi_meta.jenis_lisensi}
+                            </span>
+                          )}
+                        </div>
+                        {ic.sha256 && (
+                          <code
+                            title={`SHA-256: ${ic.sha256}`}
+                            className="text-[9px] text-slate-400 mt-0.5"
+                          >
+                            SHA {ic.sha256.slice(0, 10)}…
+                          </code>
                         )}
                       </div>
                     </div>
@@ -1012,6 +1200,21 @@ export function IconCatalogManager({
                           <Wand2 className="h-3 w-3" aria-hidden="true" />
                         )}
                         <span>Kartun AI</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={downloadingPngHex === ic.kode_hex || saving}
+                        onClick={() => handleDownloadIconPng(ic.kode_hex, ic.nama_id)}
+                        title="Unduh PNG transparan 1024×1024 (< 2 MiB) siap unggah ke Pustaka Ilustrasi CMS Live"
+                        aria-label={`Unduh PNG transparan ${ic.nama_id}`}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-[#103D34] hover:bg-[#F1F7EC] disabled:opacity-50"
+                      >
+                        {downloadingPngHex === ic.kode_hex ? (
+                          <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Download className="h-3 w-3" aria-hidden="true" />
+                        )}
+                        <span>PNG</span>
                       </button>
                       <button
                         type="button"

@@ -138,6 +138,15 @@ describe("GenerateForm (Layar 1 Atur Ketentuan)", () => {
       paket_id: 1,
       tema: "Peribahasa Klasik",
       nama_volume: "Vol. 5",
+      jenis_konten: "paket_volume",
+      kategori_slug: "",
+      lisensi_meta: {
+        jenis_lisensi: "original_inatechno",
+        pemilik: "INATECHNO",
+        sumber: "AI Editor Studio Main Yuk!",
+        url_bukti_lisensi: "",
+        atribusi: "Main Yuk by INATECHNO",
+      },
       jumlah: 20,
       jumlah_bab: 2,
       catatan: "Gunakan kosakata akrab yang mudah dikenali semua umur.",
@@ -146,6 +155,44 @@ describe("GenerateForm (Layar 1 Atur Ketentuan)", () => {
       gaya_warna_ikon: "natural",
       gaya_soal: "mixed",
     });
+  });
+
+  it("mendukung 4 target konten Main Yuk Live (Liga Mingguan 5 soal & Main Langsung 6 kategori)", () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <GenerateForm
+        packages={SAMPLE_PACKAGES}
+        submitting={false}
+        error={null}
+        onSubmit={onSubmit}
+      />
+    );
+
+    // Pilih mode Liga Mingguan -> otomatis 5 soal (1 bab)
+    fireEvent.click(screen.getByRole("button", { name: /Liga Mingguan/i }));
+    const jumlahInput = screen.getByLabelText("Total Jumlah Soal") as HTMLInputElement;
+    expect(jumlahInput.value).toBe("5");
+
+    // Pilih mode Main Langsung -> tampil 6 kategori resmi dan kirim kategori_slug="foods"
+    fireEvent.click(screen.getByRole("button", { name: /Main Langsung/i }));
+    expect(screen.getByRole("button", { name: /Tebak Kota/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Tebak Makanan/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Tebak Benda/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Tebak Ungkapan/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Campuran/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Minang/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Tebak Makanan/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Generate Soal/i }));
+
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        jenis_konten: "main_langsung",
+        kategori_slug: "foods",
+        jumlah: 10,
+        jumlah_bab: 1,
+      })
+    );
   });
 
   it("otomatis lanjut nomor volume sesuai paket terpilih & menampilkan timer saat submitting", () => {

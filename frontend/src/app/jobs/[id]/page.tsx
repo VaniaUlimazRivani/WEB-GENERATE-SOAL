@@ -9,7 +9,9 @@ import {
   CheckCheck,
   CheckCircle2,
   Coins,
+  Copy,
   Download,
+  FileJson,
   FolderArchive,
   FolderInput,
   Palette,
@@ -25,6 +27,7 @@ import {
   changeDraftBackground,
   downloadDraftImage,
   downloadJobExport,
+  fetchCmsImportJson,
   fetchIcons,
   fetchJobDetail,
   fetchJobs,
@@ -61,6 +64,7 @@ export default function JobReviewPage() {
   const [busyDraftId, setBusyDraftId] = useState<number | null>(null);
   const [imageVersions, setImageVersions] = useState<Record<number, number>>({});
   const [exporting, setExporting] = useState(false);
+  const [copyingCmsJson, setCopyingCmsJson] = useState(false);
   const [sendingAdmin, setSendingAdmin] = useState(false);
   const [approvingAll, setApprovingAll] = useState(false);
   const [rerenderingColor, setRerenderingColor] = useState(false);
@@ -384,7 +388,9 @@ export default function JobReviewPage() {
     }
   }
 
-  async function handleExport(format: "json" | "csv" | "zip_json" | "zip_csv") {
+  async function handleExport(
+    format: "json" | "csv" | "cms_json" | "zip_json" | "zip_csv"
+  ) {
     if (!jobId) return;
     setExporting(true);
     setFeedback(null);
@@ -402,6 +408,40 @@ export default function JobReviewPage() {
       });
     } finally {
       setExporting(false);
+    }
+  }
+
+  async function handleCopyCmsJson() {
+    if (!jobId) return;
+    setCopyingCmsJson(true);
+    setFeedback(null);
+    try {
+      const payload = await fetchCmsImportJson(jobId);
+      const formatted = JSON.stringify(payload, null, 2);
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(formatted);
+      } else if (typeof document !== "undefined") {
+        const ta = document.createElement("textarea");
+        ta.value = formatted;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      setFeedback({
+        type: "success",
+        message: `JSON CMS Live (${payload.total_puzzles} soal · import_key: ${payload.import_key}) berhasil disalin! Siap ditempel di menu "Impor soal" CMS Main Yuk.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message:
+          err instanceof ApiError
+            ? err.message
+            : "Gagal menyalin JSON CMS Live.",
+      });
+    } finally {
+      setCopyingCmsJson(false);
     }
   }
 
@@ -578,18 +618,40 @@ export default function JobReviewPage() {
   const targetComp = summary?.target_komposisi || {};
 
   return (
-    <AppShell activeJobId={jobId}>
+    <AppShell activeJobId={jobId} activeContentType={job?.jenis_konten}>
       <div className="space-y-5 pb-32">
         {/* Header halaman */}
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
-            <Link
-              href="/"
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-navy hover:underline"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Kembali ke Atur Ketentuan</span>
-            </Link>
+            <div className="flex flex-wrap items-center gap-3">
+              <Link
+                href={
+                  job?.jenis_konten
+                    ? `/jobs?jenis=${encodeURIComponent(job.jenis_konten)}`
+                    : "/jobs"
+                }
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-[#103D34] hover:underline"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>
+                  Kembali ke Koleksi{" "}
+                  {job?.jenis_konten === "main_langsung"
+                    ? "Main Langsung"
+                    : job?.jenis_konten === "liga_mingguan"
+                      ? "Liga Mingguan"
+                      : job?.jenis_konten === "soal_arena"
+                        ? "Soal Arena"
+                        : "Soal Solo"}
+                </span>
+              </Link>
+              <span className="text-xs text-slate-300">·</span>
+              <Link
+                href="/"
+                className="text-xs font-semibold text-slate-600 hover:text-brand-navy hover:underline"
+              >
+                Generate Soal Baru
+              </Link>
+            </div>
             <h1 className="text-xl sm:text-2xl font-bold text-brand-navy">
               Periksa Draf {job ? `— ${job.tema}` : ""}
               {job?.nama_volume ? ` (${job.nama_volume})` : ""}
@@ -605,6 +667,22 @@ export default function JobReviewPage() {
                       ? "Minangkabau"
                       : "Indonesia"}
                 </span>
+                {job.jenis_konten && (
+                  <span className="inline-flex items-center rounded-full bg-[#EAF4DC] border border-[#C8DFA8] px-2.5 py-0.5 text-xs font-bold text-[#103D34]">
+                    {job.jenis_konten === "main_langsung"
+                      ? `Main Langsung${job.kategori_slug ? ` · ${job.kategori_slug}` : ""}`
+                      : job.jenis_konten === "liga_mingguan"
+                        ? "Liga Mingguan (5 Soal)"
+                        : job.jenis_konten === "soal_arena"
+                          ? "Soal Arena (cms_arena)"
+                          : "Soal Solo (Volume)"}
+                  </span>
+                )}
+                {job.lisensi_meta?.jenis_lisensi && (
+                  <span className="inline-flex items-center rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+                    Lisensi: {job.lisensi_meta.jenis_lisensi}
+                  </span>
+                )}
                 {job.llm_usage && (
                   <span
                     className="inline-flex items-center gap-1 rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-xs font-medium text-slate-700"
@@ -890,6 +968,28 @@ export default function JobReviewPage() {
                       ? `Setujui Semua Soal (${approvableRemainingCount})`
                       : "Semua Soal Valid Disetujui"}
                 </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={copyingCmsJson || approvedCount === 0}
+                onClick={handleCopyCmsJson}
+                title="Salin JSON 100% siap tempel ke menu 'Impor soal' CMS Main Yuk Live"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#24694F] bg-[#EAF4DC] px-3 py-2 text-xs sm:text-sm font-bold text-[#103D34] hover:bg-[#DCECCB] disabled:opacity-50"
+              >
+                <Copy className="h-4 w-4" aria-hidden="true" />
+                <span>{copyingCmsJson ? "Menyalin..." : "Salin JSON CMS"}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={exporting || approvedCount === 0}
+                onClick={() => handleExport("cms_json")}
+                title="Unduh file cms_import.json siap unggah ke menu 'Impor soal' CMS Main Yuk Live"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#103D34] bg-white px-3 py-2 text-xs sm:text-sm font-semibold text-[#103D34] hover:bg-[#F1F7EC] disabled:opacity-50"
+              >
+                <FileJson className="h-4 w-4" aria-hidden="true" />
+                <span>CMS JSON</span>
               </button>
 
               <button

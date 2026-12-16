@@ -169,6 +169,10 @@ def _ensure_schema_columns() -> None:
                     "ALTER TABLE icons ADD COLUMN ambigu BOOLEAN NOT NULL DEFAULT 0"
                 )
             )
+        if "lisensi_meta" not in cols:
+            db.session.execute(
+                text("ALTER TABLE icons ADD COLUMN lisensi_meta JSON")
+            )
     if inspector.has_table("drafts"):
         cols = {c["name"] for c in inspector.get_columns("drafts")}
         if "warna_latar" not in cols:
@@ -196,6 +200,22 @@ def _ensure_schema_columns() -> None:
                 text(
                     "ALTER TABLE generation_jobs ADD COLUMN nama_volume VARCHAR(100) NOT NULL DEFAULT ''"
                 )
+            )
+        if "jenis_konten" not in cols:
+            db.session.execute(
+                text(
+                    "ALTER TABLE generation_jobs ADD COLUMN jenis_konten VARCHAR(32) NOT NULL DEFAULT 'paket_volume'"
+                )
+            )
+        if "kategori_slug" not in cols:
+            db.session.execute(
+                text(
+                    "ALTER TABLE generation_jobs ADD COLUMN kategori_slug VARCHAR(64) NOT NULL DEFAULT ''"
+                )
+            )
+        if "lisensi_meta" not in cols:
+            db.session.execute(
+                text("ALTER TABLE generation_jobs ADD COLUMN lisensi_meta JSON")
             )
     db.session.commit()
 

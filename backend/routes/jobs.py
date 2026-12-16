@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from flask import Blueprint, Response, current_app, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 
@@ -18,7 +20,10 @@ from backend.services.admin import (
     serialize_questions_json,
 )
 from backend.services.generator_service import (
+    MAIN_LANGSUNG_CATEGORIES,
+    VALID_CONTENT_TYPES,
     approve_all_valid_drafts,
+    build_cms_live_import_payload,
     build_job_export_zip,
     generate_job_with_drafts,
     get_sorted_approved_export_data,
@@ -105,14 +110,49 @@ def generate_questions():
     if not package:
         return jsonify({"error": "Paket tidak ditemukan."}), 404
 
-    if not tema:
-        tema = package.nama
+    jenis_konten = str(data.get("jenis_konten") or "paket_volume").strip().lower()
+    if jenis_konten not in VALID_CONTENT_TYPES:
+        return (
+            jsonify(
+                {
+                    "error": f"jenis_konten tidak valid. Pilihan: {', '.join(VALID_CONTENT_TYPES)}."
+                }
+            ),
+            400,
+        )
 
-    jumlah = int(data.get("jumlah") or package.jumlah_soal or 10)
+    kategori_slug = str(data.get("kategori_slug") or "").strip().lower()
+    ml_cat_map = {c["slug"]: c["nama"] for c in MAIN_LANGSUNG_CATEGORIES}
+    if jenis_konten == "main_langsung":
+        if not kategori_slug:
+            kategori_slug = "blend"
+        elif kategori_slug not in ml_cat_map:
+            return (
+                jsonify(
+                    {
+                        "error": f"kategori_slug tidak valid. Pilihan: {', '.join(ml_cat_map.keys())}."
+                    }
+                ),
+                400,
+            )
+    else:
+        kategori_slug = ""
+
+    lisensi_meta = data.get("lisensi_meta") if isinstance(data.get("lisensi_meta"), dict) else None
+
+    if not tema:
+        if jenis_konten == "main_langsung" and kategori_slug in ml_cat_map:
+            tema = ml_cat_map[kategori_slug]
+        else:
+            tema = package.nama
+
+    default_jumlah = 5 if jenis_konten == "liga_mingguan" else (package.jumlah_soal or 10)
+    jumlah = int(data.get("jumlah") or default_jumlah)
     if jumlah < 1 or jumlah > 50:
         return jsonify({"error": "jumlah harus antara 1 sampai 50 soal."}), 400
 
-    jumlah_bab = int(data.get("jumlah_bab") or 1)
+    default_bab = 1
+    jumlah_bab = int(data.get("jumlah_bab") or default_bab)
     if jumlah_bab < 1 or jumlah_bab > 10:
         return jsonify({"error": "jumlah_bab harus antara 1 sampai 10 bab."}), 400
 
@@ -139,6 +179,9 @@ def generate_questions():
             nama_volume=nama_volume,
             gaya_warna_ikon=str(gaya_warna_ikon).strip() if gaya_warna_ikon else None,
             gaya_soal=gaya_soal,
+            jenis_konten=jenis_konten,
+            kategori_slug=kategori_slug,
+            lisensi_meta=lisensi_meta,
         )
     except LLMError as exc:
         return jsonify({"error": f"Gagal memanggil AI: {exc}"}), 502
@@ -154,11 +197,99 @@ def generate_questions():
     )
 
 
+@jobs_bp.get("/content-modes")
+@jwt_required()
+def list_content_modes():
+    """Daftar 4 jenis konten Main Yuk! Live beserta 6 kategori resmi Main Langsung."""
+    return (
+        jsonify(
+            {
+                "content_types": [
+                    {
+                        "id": "paket_volume",
+                        "label": "Paket / Volume (Soal Solo)",
+                        "default_jumlah": 20,
+                        "default_bab": 2,
+                        "deskripsi": "Volume koleksi Soal Solo 2 Bab x 10 soal (total 20 soal).",
+                    },
+                    {
+                        "id": "main_langsung",
+                        "label": "Soal Main Langsung",
+                        "default_jumlah": 10,
+                        "default_bab": 1,
+                        "deskripsi": "Soal per kategori cepat (Tebak Kota, Makanan, Benda, Ungkapan, Campuran, Minang).",
+                    },
+                    {
+                        "id": "liga_mingguan",
+                        "label": "Liga Mingguan (5 Soal)",
+                        "default_jumlah": 5,
+                        "default_bab": 1,
+                        "deskripsi": "Edisi papan peringkat mingguan berisi tepat 5 soal lintas tingkat kesulitan.",
+                    },
+                    {
+                        "id": "soal_arena",
+                        "label": "Soal Arena (Duel & Grup)",
+                        "default_jumlah": 10,
+                        "default_bab": 1,
+                        "deskripsi": "Pool soal cepat untuk Duel 1v1 dan Arena Grup dengan stable_key cms_arena/...",
+                    },
+                ],
+                "main_langsung_categories": [
+                    {"slug": c["slug"], "label": c["nama"], "nama": c["nama"]}
+                    for c in MAIN_LANGSUNG_CATEGORIES
+                ],
+            }
+        ),
+        200,
+    )
+
+
 @jobs_bp.get("/jobs")
 @jwt_required()
 def list_jobs():
-    jobs = GenerationJob.query.order_by(GenerationJob.id.desc()).limit(50).all()
-    return jsonify({"jobs": [j.to_dict() for j in jobs]}), 200
+    all_jobs = GenerationJob.query.order_by(GenerationJob.id.desc()).limit(200).all()
+    counts_by_jenis = {k: 0 for k in VALID_CONTENT_TYPES}
+    for j in all_jobs:
+        jk = (j.jenis_konten or "paket_volume").strip().lower()
+        if jk in counts_by_jenis:
+            counts_by_jenis[jk] += 1
+
+    jenis_filter = str(request.args.get("jenis_konten") or "").strip().lower()
+    kat_filter = str(request.args.get("kategori_slug") or "").strip().lower()
+    bahasa_filter = str(request.args.get("bahasa") or "").strip().lower()
+    paket_filter = request.args.get("paket_id")
+
+    filtered = all_jobs
+    if jenis_filter and jenis_filter != "semua":
+        filtered = [
+            j for j in filtered
+            if (j.jenis_konten or "paket_volume").strip().lower() == jenis_filter
+        ]
+    if kat_filter and kat_filter != "semua":
+        filtered = [
+            j for j in filtered
+            if (j.kategori_slug or "").strip().lower() == kat_filter
+        ]
+    if bahasa_filter and bahasa_filter != "semua":
+        filtered = [
+            j for j in filtered
+            if (j.bahasa or "id").strip().lower() == bahasa_filter
+        ]
+    if paket_filter and str(paket_filter).isdigit():
+        pid = int(paket_filter)
+        filtered = [j for j in filtered if j.paket_id == pid]
+
+    return (
+        jsonify(
+            {
+                "jobs": [j.to_dict() for j in filtered],
+                "total": len(filtered),
+                "total_semua": len(all_jobs),
+                "counts_by_jenis": counts_by_jenis,
+            }
+        ),
+        200,
+    )
 
 
 @jobs_bp.get("/jobs/<int:job_id>")
@@ -205,6 +336,16 @@ def rerender_job_all_images(job_id: int):
     )
 
 
+@jobs_bp.get("/jobs/<int:job_id>/cms-import-json")
+@jwt_required()
+def get_job_cms_import_json(job_id: int):
+    """Kembalikan payload JSON 100% siap tempel/impor ke halaman 'Impor soal' CMS Main Yuk! Live."""
+    job = db.session.get(GenerationJob, job_id)
+    if not job:
+        return jsonify({"error": "Job tidak ditemukan."}), 404
+    return jsonify(build_cms_live_import_payload(job)), 200
+
+
 @jobs_bp.get("/jobs/<int:job_id>/export")
 @jwt_required()
 def export_job(job_id: int):
@@ -213,14 +354,26 @@ def export_job(job_id: int):
         return jsonify({"error": "Job tidak ditemukan."}), 404
 
     fmt = str(request.args.get("format", "json")).strip().lower()
-    if fmt not in ("json", "csv", "zip", "zip_json", "zip_csv"):
+    if fmt not in ("json", "csv", "cms_json", "zip", "zip_json", "zip_csv"):
         return (
             jsonify(
                 {
-                    "error": "Parameter format harus 'json', 'csv', 'zip', 'zip_json', atau 'zip_csv'."
+                    "error": "Parameter format harus 'json', 'csv', 'cms_json', 'zip', 'zip_json', atau 'zip_csv'."
                 }
             ),
             400,
+        )
+
+    if fmt == "cms_json":
+        cms_payload = build_cms_live_import_payload(job)
+        payload = json.dumps(cms_payload, ensure_ascii=False, indent=2)
+        return Response(
+            payload,
+            status=200,
+            mimetype="application/json; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="job_{job.id}_cms_import.json"'
+            },
         )
 
     approved_items = get_sorted_approved_export_data(job)

@@ -18,6 +18,21 @@ export interface PackageItem {
   next_volume?: string;
 }
 
+export type ContentModeType =
+  | "paket_volume"
+  | "main_langsung"
+  | "liga_mingguan"
+  | "soal_arena";
+
+export interface LicenseMeta {
+  jenis_lisensi: string;
+  pemilik: string;
+  sumber: string;
+  url_bukti_lisensi: string;
+  atribusi: string;
+  prompt_sumber?: string;
+}
+
 export interface IconItem {
   id: number;
   kode_hex: string;
@@ -29,6 +44,9 @@ export interface IconItem {
   deskripsi_netral: string;
   deskripsi_netral_en: string;
   tag: string[];
+  lisensi_meta?: LicenseMeta | null;
+  sha256?: string;
+  export_png_url?: string;
 }
 
 export interface RebusItem {
@@ -130,6 +148,9 @@ export interface GenerationJob {
   paket_nama?: string | null;
   tema: string;
   nama_volume?: string;
+  jenis_konten?: ContentModeType | string;
+  kategori_slug?: string;
+  lisensi_meta?: LicenseMeta | null;
   jumlah: number;
   jumlah_bab?: number;
   catatan: string;
@@ -139,7 +160,26 @@ export interface GenerationJob {
   status: string;
   dibuat_pada: string | null;
   jumlah_draf: number;
+  jumlah_disetujui?: number;
+  jumlah_ditolak?: number;
   drafts?: DraftItem[];
+}
+
+export interface CmsImportPayload {
+  schema_version: string;
+  judul: string;
+  slug: string;
+  import_key: string;
+  language: string;
+  content_type: string;
+  jenis_konten?: ContentModeType | string;
+  category_slug?: string | null;
+  tema?: string;
+  nama_volume?: string;
+  jumlah_bab?: number;
+  license: Record<string, unknown>;
+  total_puzzles: number;
+  puzzles: Array<Record<string, unknown>>;
 }
 
 export interface DifficultyWeights {

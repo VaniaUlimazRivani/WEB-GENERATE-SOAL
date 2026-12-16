@@ -1,10 +1,13 @@
 import type {
+  CmsImportPayload,
   CompareModelsResponse,
+  ContentModeType,
   DraftItem,
   ExistingQuestionItem,
   GenerationJob,
   IconItem,
   JobSummary,
+  LicenseMeta,
   ModelQuotaItem,
   ModelQuotaSnapshot,
   PackageItem,
@@ -91,6 +94,9 @@ export function createGenerationJob(payload: {
   paket_id: number;
   tema?: string;
   nama_volume?: string;
+  jenis_konten?: ContentModeType;
+  kategori_slug?: string;
+  lisensi_meta?: Partial<LicenseMeta>;
   jumlah: number;
   jumlah_bab?: number;
   catatan: string;
@@ -123,8 +129,24 @@ export function rerenderJobImages(
   });
 }
 
-export function fetchJobs() {
-  return requestJson<{ jobs: GenerationJob[] }>("/api/backend/jobs");
+export function fetchJobs(filters?: {
+  jenis_konten?: string;
+  kategori_slug?: string;
+  bahasa?: string;
+  paket_id?: number;
+}) {
+  const params = new URLSearchParams();
+  if (filters?.jenis_konten) params.set("jenis_konten", filters.jenis_konten);
+  if (filters?.kategori_slug) params.set("kategori_slug", filters.kategori_slug);
+  if (filters?.bahasa) params.set("bahasa", filters.bahasa);
+  if (filters?.paket_id) params.set("paket_id", String(filters.paket_id));
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  return requestJson<{
+    jobs: GenerationJob[];
+    total?: number;
+    total_semua?: number;
+    counts_by_jenis?: Record<string, number>;
+  }>(`/api/backend/jobs${qs}`);
 }
 
 export function fetchJobDetail(jobId: number | string) {
@@ -133,9 +155,15 @@ export function fetchJobDetail(jobId: number | string) {
   );
 }
 
+export function fetchCmsImportJson(jobId: number | string) {
+  return requestJson<CmsImportPayload>(
+    `/api/backend/jobs/${jobId}/cms-import-json`
+  );
+}
+
 export async function downloadJobExport(
   jobId: number | string,
-  format: "json" | "csv" | "zip_json" | "zip_csv"
+  format: "json" | "csv" | "cms_json" | "zip_json" | "zip_csv"
 ): Promise<{ filename: string }> {
   const res = await fetch(
     `/api/backend/jobs/${jobId}/export?format=${format}`,
@@ -160,7 +188,9 @@ export async function downloadJobExport(
       ? `job_${jobId}_approved_json.zip`
       : format === "zip_csv"
         ? `job_${jobId}_approved_csv.zip`
-        : `job_${jobId}_approved.${format}`;
+        : format === "cms_json"
+          ? `job_${jobId}_cms_import.json`
+          : `job_${jobId}_approved.${format}`;
 
   if (typeof window !== "undefined") {
     const url = URL.createObjectURL(blob);
@@ -406,6 +436,50 @@ export function deleteIcon(iconId: number) {
     `/api/backend/icons/${iconId}`,
     { method: "DELETE" }
   );
+}
+
+export async function downloadIconTransparentPng(
+  kodeHex: string,
+  namaId: string,
+  size = 1024
+): Promise<{ filename: string; sha256: string }> {
+  const res = await fetch(
+    `/api/backend/icons/${encodeURIComponent(kodeHex)}/export-png?size=${size}`,
+    {
+      credentials: "same-origin",
+      cache: "no-store",
+    }
+  );
+  if (!res.ok) {
+    let msg = "Gagal mengekspor PNG transparan ikon.";
+    try {
+      const err = (await res.json()) as { error?: string };
+      if (err.error) msg = err.error;
+    } catch {
+      // abaikan
+    }
+    throw new ApiError(msg, res.status);
+  }
+  const sha256 = res.headers.get("X-Asset-Sha256") || "";
+  const blob = await res.blob();
+  const slug =
+    (namaId || kodeHex)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "") || kodeHex;
+  const filename = `${slug}_${size}px.png`;
+
+  if (typeof window !== "undefined") {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+  return { filename, sha256 };
 }
 
 // --- Pengaturan ---
